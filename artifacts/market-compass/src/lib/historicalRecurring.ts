@@ -20,7 +20,8 @@ export type RecurringPattern={
 const validDate=(s:unknown):s is string=>{
   if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;
   const stamp=new Date(s+'T00:00:00Z');
-  return !Number.isNaN(stamp.valueOf())&&stamp.toISOString().slice(0,10)===s;
+  return Number(s.slice(0,4))>=2000&&Number(s.slice(0,4))<=2100&&
+    !Number.isNaN(stamp.valueOf())&&stamp.toISOString().slice(0,10)===s;
 };
 /** Display-only cleanup; original ledger evidence and grouping are untouched. */
 export function recurringDisplayLabel(value:string):string {
@@ -33,7 +34,11 @@ export function recurringDisplayLabel(value:string):string {
 }
 const descriptionKey=(s:string)=>s.toLowerCase().replace(/\b\d{4,}\b/g,' ')
   .replace(/\b(?:ref|reference|txn|transaction|payment no|receipt)\b/g,' ')
-  .replace(/[^a-z]+/g,' ').replace(/\s+/g,' ').trim().slice(0,65);
+  .normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu,' ').replace(/\s+/g,' ').trim().slice(0,65);
+// Explicit account identity takes precedence over a mutable nickname. Unknown
+// accounts remain separate from known ones; do not infer that they are equal.
+const accountScope=(e:ExpenseEntry)=>e.debtAccountId?['id',e.debtAccountId]:
+  e.accountLabel?.trim()?['label',e.accountLabel.trim().normalize('NFKC').toLowerCase()]:['unknown'];
 
 /** Counts historical approvals once per stable row id, leaving excerpts as separate evidence. */
 export function historicalEvidence(documents:LocalFinanceDocument[],entries:ExpenseEntry[],today:string):HistoricalEvidence{
@@ -51,8 +56,11 @@ export function historicalEvidence(documents:LocalFinanceDocument[],entries:Expe
     });
   }
   let approvedHistoricalEntries=0;
+  const counted=new Set<string>();
   for(const item of approved){
     if(!item||!validDate(item.date)||item.date>=today)continue;
+    if(item.id&&counted.has(item.id))continue;
+    if(item.id)counted.add(item.id);
     approvedHistoricalEntries++;
     cycles.add(salaryCycle(item.date).start);
   }
@@ -75,18 +83,20 @@ export function recurringPatterns(entries:ExpenseEntry[],currency:string,today:s
       !['income','expense','debt-payment','transfer'].includes(e.kind))continue;
     const description=descriptionKey(e.description||'');
     if(description.length<4)continue;
-    const key=[e.kind,e.category,description].join('|');
+    const key=JSON.stringify([e.kind,e.category,description,accountScope(e)]);
     const once=e.id || [key,e.date,e.amount].join('|');
     if(unique.has(once))continue;
     unique.add(once);
-    groups.set(key,[...(groups.get(key)||[]),e]);
+    const group=groups.get(key);
+    if(group)group.push(e);else groups.set(key,[e]);
   }
   const results:RecurringPattern[]=[];
   for(const [key,items] of groups){
     const byCycle=new Map<string,ExpenseEntry[]>();
     for(const e of items){
       const cycle=salaryCycle(e.date).start;
-      byCycle.set(cycle,[...(byCycle.get(cycle)||[]),e]);
+      const group=byCycle.get(cycle);
+      if(group)group.push(e);else byCycle.set(cycle,[e]);
     }
     if(byCycle.size<2)continue;
     // One observation per cycle; avoid claiming recurring monthly patterns
