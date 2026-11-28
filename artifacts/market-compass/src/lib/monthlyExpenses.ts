@@ -167,28 +167,34 @@ export function cycleEntries(entries:ExpenseEntry[], cycleStart:string, currency
 }
 export function cycleAnalysis(entries:ExpenseEntry[], cycleStart:string, currency:string, budgetInput='') {
   const within=cycleEntries(entries,cycleStart,currency);
-  const sum=(kind:ExpenseKind)=>within.filter(e=>e.kind===kind).reduce((a,e)=>a+e.amount,0);
-  const income=sum('income'),expenses=sum('expense'),debtPayments=sum('debt-payment'),transfers=sum('transfer');
-  const outflow=expenses+debtPayments;
+  // Sum integer cents before converting to display currency. Fail closed if a
+  // dataset exceeds the range in which JS can represent every cent exactly.
+  const cents=(amount:number)=>Math.round(amount*100);
+  const addCents=(a:number,b:number)=>{const result=a+b;if(!Number.isSafeInteger(result))throw Error('Recorded total exceeds safe currency range.');return result;};
+  const totalCents=(rows:ExpenseEntry[])=>rows.reduce((a,e)=>addCents(a,cents(e.amount)),0);
+  const sum=(kind:ExpenseKind)=>totalCents(within.filter(e=>e.kind===kind));
+  const incomeCents=sum('income'),expenseCents=sum('expense'),debtCents=sum('debt-payment'),transferCents=sum('transfer');
+  const outflowCents=addCents(expenseCents,debtCents);
+  const income=incomeCents/100,expenses=expenseCents/100,debtPayments=debtCents/100,transfers=transferCents/100,outflow=outflowCents/100;
   const unsorted=within.filter(e=>expenseCategoryNeedsSorting(e.category));
-  const unsortedOutflow=unsorted.filter(e=>e.kind==='expense'||e.kind==='debt-payment').reduce((sum,e)=>sum+e.amount,0);
-  const unsortedIncome=unsorted.filter(e=>e.kind==='income').reduce((sum,e)=>sum+e.amount,0);
+  const unsortedOutflow=totalCents(unsorted.filter(e=>e.kind==='expense'||e.kind==='debt-payment'))/100;
+  const unsortedIncome=totalCents(unsorted.filter(e=>e.kind==='income'))/100;
   const budget=budgetInput.trim()?parseMoneyAmount(budgetInput):null;
   const percent=budget&&budget>0?outflow/budget*100:null;
   const byCategory=EXPENSE_CATEGORIES.filter(c=>c.value!=='other').map(c=>({
     category:c.value,label:c.label,
-    amount:within.filter(e=>(e.category===c.value || c.value==='unsorted'&&e.category==='other') &&
-      (e.kind==='expense'||e.kind==='debt-payment')).reduce((a,e)=>a+e.amount,0),
+    amount:totalCents(within.filter(e=>(e.category===c.value || c.value==='unsorted'&&e.category==='other') &&
+      (e.kind==='expense'||e.kind==='debt-payment')))/100,
   })).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount);
   // Payment-app totals only represent manually recorded outflows, not bank feeds.
   const byPaymentMethod=Object.values(within.filter(e=>e.kind==='expense'||e.kind==='debt-payment')
     .reduce<Record<string,{app:string;amount:number;count:number}>>((acc,e)=>{
       const key=e.paidVia.trim().toLowerCase();
       if(!acc[key])acc[key]={app:e.paidVia.trim(),amount:0,count:0};
-      acc[key].amount+=e.amount;
+      acc[key].amount=addCents(acc[key].amount,cents(e.amount));
       acc[key].count++;
       return acc;
-    },{})).sort((a,b)=>b.amount-a.amount).slice(0,8);
+    },Object.create(null))).map(x=>({...x,amount:x.amount/100})).sort((a,b)=>b.amount-a.amount).slice(0,8);
   const flags:string[]=[];
   if(budget!==null && outflow>budget)flags.push('Recorded spending and repayments exceed your chosen cycle limit. Pause nonessential purchases and review recurring bills.');
   else if(percent!==null && percent>=80)flags.push('You have used at least 80% of the cycle spending limit. Keep cash available for bills not yet recorded.');
@@ -204,7 +210,7 @@ export function cycleAnalysis(entries:ExpenseEntry[], cycleStart:string, currenc
     .filter((e,i,arr)=>arr.findIndex(x=>(x.accountLabel||x.category)===(e.accountLabel||e.category))===i)
     .map(e=>({account:e.accountLabel||e.category,balance:e.remainingBalance!,date:e.date}));
   return {cycle:salaryCycle(cycleStart),count:within.length,income,expenses,debtPayments,transfers,outflow,
-    recordedDifference:income-outflow,budget,percent,byCategory,byPaymentMethod,flags,latestBalances,
+    recordedDifference:addCents(incomeCents,-outflowCents)/100,budget,percent,byCategory,byPaymentMethod,flags,latestBalances,
     unsortedCount:unsorted.length,unsortedOutflow,unsortedIncome};
 }
 
