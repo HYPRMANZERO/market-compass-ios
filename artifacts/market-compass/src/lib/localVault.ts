@@ -100,7 +100,8 @@ export function validateRecord(value: unknown): asserts value is EncryptedRecord
       typeof v.ciphertext !== 'string' || typeof v.updatedAt !== 'string') {
     throw new Error('Unsupported or damaged encrypted vault file.');
   }
-  if (v.salt.length !== 24 || v.iv.length !== 16 || v.ciphertext.length < 24 || v.ciphertext.length > MAX_CIPHERTEXT_CHARS) throw new Error('Invalid or oversized vault metadata.');
+  if (v.salt.length !== 24 || v.iv.length !== 16) throw new Error('Invalid vault metadata.');
+  if (v.ciphertext.length < 24 || v.ciphertext.length > MAX_CIPHERTEXT_CHARS) throw new Error('Invalid or oversized vault metadata.');
   if (v.version === 2 && (!Number.isSafeInteger(v.originalBytes) || !Number.isSafeInteger(v.packedBytes) ||
     (v.originalBytes ?? -1) < 0 || (v.packedBytes ?? -1) < 0 ||
     (v.originalBytes ?? Infinity) > MAX_VAULT_PLAIN_BYTES || (v.packedBytes ?? Infinity) > MAX_PACKED_BYTES ||
