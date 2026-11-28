@@ -18,8 +18,8 @@ test('version 2 compressed workspace round trip and tampered declared size',asyn
 test('reject impossible metadata before deriving key',async()=>{
   const record=await encryptWorkspace({ok:true},password);
   assert.throws(()=>validateRecord({...record,originalBytes:MAX_VAULT_PLAIN_BYTES+1}),/Invalid compression metadata/);
-  assert.throws(()=>validateRecord({...record,salt:'x'}),/Invalid or oversized vault metadata/);
-  assert.throws(()=>validateRecord({...record,iv:'x'}),/Invalid or oversized vault metadata/);
+  assert.throws(()=>validateRecord({...record,salt:'x'}),/Invalid vault metadata/);
+  assert.throws(()=>validateRecord({...record,iv:'x'}),/Invalid vault metadata/);
 });
 test('raw fallback on browsers without gzip encoder',async()=>{
   const descriptor=Object.getOwnPropertyDescriptor(globalThis,'CompressionStream');
