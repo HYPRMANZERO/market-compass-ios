@@ -8,7 +8,8 @@ export type DocumentCategory='bank-statement'|'vehicle-finance'|'payslip'|
   'investment-statement'|'tax-document'|'unclassified';
 export type DocumentFactField='statement-balance'|'settlement-quotation'|
   'original-principal'|'instalment'|'previous-instalment'|'residual-value'|
-  'annual-rate'|'net-pay'|'amount-due'|'running-balance';
+  'annual-rate'|'net-pay'|'gross-pay'|'basic-pay'|'paye'|'uif'|'total-deductions'|
+  'pension'|'medical-aid'|'allowance'|'bonus'|'overtime'|'amount-due'|'running-balance';
 export type DocumentFact={field:DocumentFactField;amount:number|null;ratePercent?:number;
   asOf:string|null;sourceLabel:string;historical:true};
 export type AccountProfile={name:string;institution:string;category:DocumentCategory;
@@ -61,7 +62,23 @@ const patterns:ReadonlyArray<{category:DocumentCategory;matches:RegExp[]}>=[
 ];
 export function classifyDocument(text:string,fileHint=''):Pick<AccountProfile,'name'|'institution'|'category'|'confidence'>{
   const haystack=(text+'\n'+fileHint).slice(0,2_000_000);
-  const institution=institutions.find(([,r])=>r.test(haystack))?.[0]??'Unidentified provider';
+  // An issuer heading is stronger evidence than a merchant or recipient in
+  // statement rows. Never resolve a multi-bank match by array order.
+  const body=text.slice(0,2_000_000);
+  const opening=body.split(/\r?\n/,5);
+  const issuers=(value:string)=>institutions.filter(([,r])=>r.test(value)).map(([name])=>name);
+  const headingNames=new Set(opening.filter(line=>
+    patterns.some(pattern=>pattern.matches[0].test(line))
+  ).flatMap(issuers));
+  const firstLine=(opening[0]??'').trim();
+  const firstLineNames=institutions.filter(([name])=>firstLine.toLowerCase()===name.toLowerCase()).map(([name])=>name);
+  const bodyNames=issuers(body);
+  const hintNames=issuers(fileHint.slice(0,1024));
+  const institution=headingNames.size===1?[...headingNames][0]:
+    headingNames.size>1?'Unidentified provider':
+    firstLineNames.length===1?firstLineNames[0]:
+    bodyNames.length===1?bodyNames[0]:
+    bodyNames.length===0&&hintNames.length===1?hintNames[0]:'Unidentified provider';
   // File names may contain identifiers; do not reuse them as account names.
   const ranked=patterns.map(p=>({kind:p.category,
     score:p.matches.reduce((score,re)=>score+(re.test(haystack)?1:0),0)}))
@@ -91,7 +108,9 @@ export function maskDocumentPII(text:string):string{
 }
 const factFields=new Set<DocumentFactField>([
   'statement-balance','settlement-quotation','original-principal','instalment',
-  'previous-instalment','residual-value','annual-rate','net-pay','amount-due','running-balance'
+  'previous-instalment','residual-value','annual-rate','net-pay','gross-pay','basic-pay',
+  'paye','uif','total-deductions','pension','medical-aid','allowance','bonus',
+  'overtime','amount-due','running-balance'
 ]);
 export function isFactField(x:unknown):x is DocumentFactField{
   return typeof x==='string'&&factFields.has(x as DocumentFactField);
@@ -129,13 +148,14 @@ export function safeAccountProfile(input:unknown):AccountProfile|null{
 export function makeAccountProfile(
   text:string,label:string,excerpts:ReadonlyArray<{
     label:string;amount:number|null;date:string|null;semanticField?:string;
-    ratePercent?:number;runningBalance?:number
+    ratePercent?:number;runningBalance?:number;payrollField?:string
   }>
 ):AccountProfile{
   const info=classifyDocument(text,label);
   const facts:DocumentFact[]=[];
   for(const e of excerpts){
-    let field:DocumentFactField|undefined=isFactField(e.semanticField)?e.semanticField:undefined;
+    let field:DocumentFactField|undefined=isFactField(e.payrollField)?e.payrollField:
+      isFactField(e.semanticField)?e.semanticField:undefined;
     if(!field){
       const l=e.label.toLowerCase();
       if(/\b(?:closing balance|outstanding balance|statement balance)\b/.test(l))field='statement-balance';
