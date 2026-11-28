@@ -70,7 +70,8 @@ export function classifyDocument(text:string,fileHint=''):Pick<AccountProfile,'n
   const headingNames=new Set(opening.filter(line=>
     patterns.some(pattern=>pattern.matches[0].test(line))
   ).flatMap(issuers));
-  const firstLineNames=issuers(opening[0]??'');
+  const firstLine=(opening[0]??'').trim();
+  const firstLineNames=institutions.filter(([name])=>firstLine.toLowerCase()===name.toLowerCase()).map(([name])=>name);
   const bodyNames=issuers(body);
   const hintNames=issuers(fileHint.slice(0,1024));
   const institution=headingNames.size===1?[...headingNames][0]:
