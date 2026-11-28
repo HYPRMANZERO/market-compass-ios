@@ -6,6 +6,10 @@ const DATABASE = 'market-compass-local-vault';
 const OBJECT_STORE = 'records';
 const RECORD_KEY = 'workspace';
 const ROUNDS = 310_000;
+// Provisional bounded restore budget; retain oversized legacy backups unchanged.
+export const MAX_VAULT_PLAIN_BYTES = 64 * 1024 * 1024;
+const MAX_PACKED_BYTES = MAX_VAULT_PLAIN_BYTES + 1024 * 1024;
+const MAX_CIPHERTEXT_CHARS = Math.ceil((MAX_PACKED_BYTES + 16) / 3) * 4;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -49,10 +53,28 @@ async function compress(bytes: Uint8Array): Promise<Uint8Array> {
   const output = new Response(new Blob([buffer(bytes)]).stream().pipeThrough(stream)).arrayBuffer();
   return new Uint8Array(await output);
 }
-async function decompress(bytes: Uint8Array): Promise<Uint8Array> {
+async function decompress(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') throw new Error('Gzip decompression is unavailable in this browser.');
   const stream = new DecompressionStream('gzip');
-  return new Uint8Array(await new Response(new Blob([buffer(bytes)]).stream().pipeThrough(stream)).arrayBuffer());
+  const reader = new Blob([buffer(bytes)]).stream().pipeThrough(stream).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > limit - total) throw new Error('Vault decompression exceeds restore budget.');
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally { reader.releaseLock(); }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength; }
+  return output;
 }
 /** CompactVault-inspired adaptive packing: use gzip only when it wins. */
 export async function encryptWorkspace(value: unknown, password: string): Promise<EncryptedRecord> {
@@ -60,7 +82,8 @@ export async function encryptWorkspace(value: unknown, password: string): Promis
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await derive(password, salt);
   const plain = encoder.encode(JSON.stringify(value));
-  const zipped = await compress(plain);
+  if (plain.byteLength > MAX_VAULT_PLAIN_BYTES) throw new Error('Workspace exceeds the current vault size budget; preserve existing backups.');
+  const zipped = typeof CompressionStream === 'undefined' ? plain : await compress(plain);
   const useGzip = zipped.length < plain.length;
   const packed = useGzip ? zipped : plain;
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: buffer(iv) }, key, buffer(packed));
@@ -77,8 +100,11 @@ export function validateRecord(value: unknown): asserts value is EncryptedRecord
       typeof v.ciphertext !== 'string' || typeof v.updatedAt !== 'string') {
     throw new Error('Unsupported or damaged encrypted vault file.');
   }
+  if (v.salt.length !== 24 || v.iv.length !== 16 || v.ciphertext.length < 24 || v.ciphertext.length > MAX_CIPHERTEXT_CHARS) throw new Error('Invalid or oversized vault metadata.');
   if (v.version === 2 && (!Number.isSafeInteger(v.originalBytes) || !Number.isSafeInteger(v.packedBytes) ||
-    (v.originalBytes ?? -1) < 0 || (v.packedBytes ?? -1) < 0)) throw new Error('Invalid compression metadata.');
+    (v.originalBytes ?? -1) < 0 || (v.packedBytes ?? -1) < 0 ||
+    (v.originalBytes ?? Infinity) > MAX_VAULT_PLAIN_BYTES || (v.packedBytes ?? Infinity) > MAX_PACKED_BYTES ||
+    (v.compression === 'none' && v.originalBytes !== v.packedBytes))) throw new Error('Invalid compression metadata.');
 }
 export async function decryptWorkspace<T>(record: EncryptedRecord, password: string): Promise<T> {
   validateRecord(record);
@@ -89,7 +115,7 @@ export async function decryptWorkspace<T>(record: EncryptedRecord, password: str
     const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buffer(iv) }, key, buffer(base64ToBytes(record.ciphertext)));
     const packed = new Uint8Array(decrypted);
     if (record.version === 2 && record.packedBytes !== packed.length) throw new Error('Damaged compressed payload');
-    const plaintext = record.compression === 'gzip' ? await decompress(packed) : packed;
+    const plaintext = record.compression === 'gzip' ? await decompress(packed, record.version === 2 ? record.originalBytes! : MAX_VAULT_PLAIN_BYTES) : packed;
     if (record.version === 2 && record.originalBytes !== plaintext.length) throw new Error('Damaged decompressed payload');
     return JSON.parse(decoder.decode(plaintext)) as T;
   } catch { throw new Error('Incorrect password or damaged encrypted vault.'); }
