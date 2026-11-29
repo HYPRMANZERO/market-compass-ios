@@ -670,7 +670,7 @@ async function main(){
     });
     assert.equal(chatOnly.route,true,'assistant-only document lock is installed');
     assert.equal(chatOnly.rootOverflow,'hidden','assistant viewport cannot root-scroll');
-    assert.equal(chatOnly.bodyPosition,'fixed','assistant page must remain stationary');
+    assert.equal(chatOnly.bodyPosition,'relative','resting AI must use the shared mobile viewport coordinate system');
     assert.equal(chatOnly.bodyOverflow,'hidden','assistant has no second scroll layer');
     assert.equal(chatOnly.chatOverflow,'auto','only AI messages scroll by default');
     assert.ok(Math.abs(chatOnly.before-chatOnly.after)<=1,'AI document cannot pan while keyboard is closed: '+JSON.stringify(chatOnly));
