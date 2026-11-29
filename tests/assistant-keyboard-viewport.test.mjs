@@ -60,10 +60,11 @@ test('keyboard freezes the outer iPhone document but not message scrolling',()=>
 
 test('AI route locks document in both editions, not just while keyboard is visible',()=>{
   const html=css.match(/html\.mc-assistant-route\.plt-pwa\s*\{([^}]+)\}/)?.[1]??'';
-  const body=css.match(/html\.mc-assistant-route body\s*\{([^}]+)\}/)?.[1]??'';
+  const body=css.match(/html\.mc-assistant-route:not\(\.mc-chat-keyboard-open\) body\s*\{([^}]+)\}/)?.[1]??'';
   const chat=css.match(/html\.mc-assistant-route \.mc-chat-log\s*\{([^}]+)\}/)?.[1]??'';
   assert.match(html,/overflow:\s*hidden\s*!important/);
-  assert.match(body,/position:\s*fixed\s*!important/);
+  assert.match(body,/position:\s*relative\s*!important/);
+  assert.match(body,/inset:\s*auto\s*!important/);
   assert.match(body,/overflow:\s*hidden\s*!important/);
   assert.match(chat,/overflow-y:\s*auto/);
   const module=read('../artifacts/market-compass/src/lib/assistantKeyboardViewport.ts');
