@@ -329,13 +329,18 @@ export function reclassifySavedFinanceDocument(input:LocalFinanceDocument):Local
 /** Compare only normalized, redacted evidence already in the encrypted vault.
  * No filenames, unmasked source bytes, or persistent file fingerprints. */
 export function sameDocumentEvidence(a:LocalFinanceDocument,b:LocalFinanceDocument):boolean{
-  if(a.accountProfile?.category!==b.accountProfile?.category||a.lines.length!==b.lines.length||
-     a.lines.length===0||a.format!==b.format)return false;
+  // Similar redacted rows are not sufficient when known issuer or balance
+  // evidence differs. Preserve both imports for owner review in that case.
+  if(a.accountProfile?.category!==b.accountProfile?.category||
+     a.accountProfile?.institution!==b.accountProfile?.institution||
+     a.documentKind!==b.documentKind||a.truncated!==b.truncated||
+     a.lines.length!==b.lines.length||a.lines.length===0||a.format!==b.format)return false;
   return a.lines.every((line,index)=>{
     const other=b.lines[index];
     return line.label===other.label&&line.amount===other.amount&&line.date===other.date&&
       line.direction===other.direction&&line.payrollField===other.payrollField&&
-      line.semanticRole===other.semanticRole;
+      line.semanticRole===other.semanticRole&&line.semanticField===other.semanticField&&
+      line.ratePercent===other.ratePercent&&line.runningBalance===other.runningBalance;
   });
 }
 export function addLocalFinanceDocument(current:unknown,document:LocalFinanceDocument):LocalFinanceDocument[]{
