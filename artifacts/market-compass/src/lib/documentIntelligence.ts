@@ -62,7 +62,23 @@ const patterns:ReadonlyArray<{category:DocumentCategory;matches:RegExp[]}>=[
 ];
 export function classifyDocument(text:string,fileHint=''):Pick<AccountProfile,'name'|'institution'|'category'|'confidence'>{
   const haystack=(text+'\n'+fileHint).slice(0,2_000_000);
-  const institution=institutions.find(([,r])=>r.test(haystack))?.[0]??'Unidentified provider';
+  // An issuer heading is stronger evidence than a merchant or recipient in
+  // statement rows. Never resolve a multi-bank match by array order.
+  const body=text.slice(0,2_000_000);
+  const opening=body.split(/\r?\n/,5);
+  const issuers=(value:string)=>institutions.filter(([,r])=>r.test(value)).map(([name])=>name);
+  const headingNames=new Set(opening.filter(line=>
+    patterns.some(pattern=>pattern.matches[0].test(line))
+  ).flatMap(issuers));
+  const firstLine=(opening[0]??'').trim();
+  const firstLineNames=institutions.filter(([name])=>firstLine.toLowerCase()===name.toLowerCase()).map(([name])=>name);
+  const bodyNames=issuers(body);
+  const hintNames=issuers(fileHint.slice(0,1024));
+  const institution=headingNames.size===1?[...headingNames][0]:
+    headingNames.size>1?'Unidentified provider':
+    firstLineNames.length===1?firstLineNames[0]:
+    bodyNames.length===1?bodyNames[0]:
+    bodyNames.length===0&&hintNames.length===1?hintNames[0]:'Unidentified provider';
   // File names may contain identifiers; do not reuse them as account names.
   const ranked=patterns.map(p=>({kind:p.category,
     score:p.matches.reduce((score,re)=>score+(re.test(haystack)?1:0),0)}))
