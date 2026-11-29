@@ -603,9 +603,13 @@ html.mc-menu-open,body.mc-menu-open{overflow-y:hidden !important;overscroll-beha
     overflow:hidden !important;
     overscroll-behavior:none !important;
   }
-  html.mc-assistant-route body{
-    position:fixed !important;
-    inset:0 !important;
+  html.mc-assistant-route:not(.mc-chat-keyboard-open) body{
+    /* At rest keep the same document positioning as Home and Markets. A
+       fixed BODY can shrink the iOS standalone fixed-position containing
+       viewport, lifting the dock above the bottom of the screen. Overflow
+       remains locked; the keyboard-open rule still fixes the body. */
+    position:relative !important;
+    inset:auto !important;
     width:100% !important;
     height:100dvh !important;
     min-height:0 !important;
