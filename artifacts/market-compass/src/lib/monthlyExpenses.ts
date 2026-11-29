@@ -1,6 +1,7 @@
 /** Offline, deterministic salary-cycle ledger. No banking access or fund movement. */
+import {matchRegionalCategory,regionalSalaryNarration} from './regionalSpendRules.ts';
 export type ExpenseKind = 'income' | 'expense' | 'debt-payment' | 'transfer';
-export type ExpenseCategory = 'salary' | 'side-income' | 'car' | 'credit-card' | 'housing' | 'groceries' | 'transport' | 'utilities' | 'insurance' | 'fees' | 'subscriptions' | 'health' | 'savings' | 'other';
+export type ExpenseCategory = 'salary' | 'side-income' | 'car' | 'credit-card' | 'personal-loan' | 'housing' | 'groceries' | 'transport' | 'utilities' | 'insurance' | 'fees' | 'subscriptions' | 'health' | 'dining' | 'pets' | 'personal-care' | 'taxes' | 'education' | 'childcare' | 'travel' | 'shopping' | 'entertainment' | 'donations' | 'business' | 'cash' | 'investments' | 'card-load' | 'savings' | 'other' | 'unsorted';
 export type ExpenseEntry = {
   id: string;
   date: string;
@@ -28,17 +29,88 @@ export const DEFAULT_EXPENSE_SETTINGS: ExpenseSettings = {
 };
 export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   {value:'salary',label:'Salary'},{value:'side-income',label:'Other income'},
-  {value:'car',label:'Car installment'},{value:'credit-card',label:'Credit card repayment'},
+  {value:'car',label:'Car installment'},{value:'credit-card',label:'Credit card repayment'},{value:'personal-loan',label:'Personal loan repayment'},
   {value:'housing',label:'Housing / board'},{value:'groceries',label:'Groceries and food'},
   {value:'transport',label:'Fuel and transport'},{value:'utilities',label:'Utilities'},
   {value:'insurance',label:'Insurance'},{value:'fees',label:'Bank and finance fees'},
   {value:'subscriptions',label:'Subscriptions and gym'},{value:'health',label:'Healthcare'},
+  {value:'dining',label:'Restaurants and coffee'},{value:'pets',label:'Pets and vet'},
+  {value:'personal-care',label:'Personal care'},
+  {value:'taxes',label:'Taxes and duties'},{value:'education',label:'Education'},
+  {value:'childcare',label:'Childcare'},{value:'travel',label:'Travel and holidays'},
+  {value:'shopping',label:'Shopping and retail'},{value:'entertainment',label:'Entertainment'},
+  {value:'donations',label:'Charity and donations'},{value:'business',label:'Business expenses'},
+  {value:'cash',label:'Cash withdrawal'},{value:'investments',label:'Investment transfers'},
+  {value:'card-load',label:'Prepaid / virtual card loads'},
   {value:'savings',label:'Savings transfer'},{value:'other',label:'Other expense'},
+  {value:'unsorted',label:'Unsorted · needs category'},
 ];
 export const EXPENSE_KINDS: {value:ExpenseKind;label:string}[] = [
   {value:'expense',label:'Expense'},{value:'debt-payment',label:'Debt repayment'},
   {value:'income',label:'Income received'},{value:'transfer',label:'Internal transfer (not spending)'},
 ];
+/**
+ * Conservative local suggestion based on explicit transaction descriptions.
+ * An unknown merchant is UNSORTED, not silently called groceries or income.
+ * These suggestions never write to the ledger until the owner approves.
+ */
+export function suggestKnownSpendCategory(kind:ExpenseKind,description:string,region='ZA'):ExpenseCategory{
+  const text=description.toLowerCase().replace(/\s+/g,' ');
+  if(kind==='income'){
+    if(regionalSalaryNarration(description,region))return 'salary';
+    if(/\b(?:freelance|side income|consulting income|interest earned|commission earned)\b/.test(text))return 'side-income';
+    return 'unsorted';
+  }
+  if(kind==='transfer'){
+    if(/\b(?:transfer to (?:investment|brokerage|trading) account|investment savings transfer)\b/.test(text))return 'investments';
+    if(/\b(?:atm cash withdrawal|atm withdrawal|cash withdrawn from atm)\b/.test(text))return 'cash';
+    return /\b(?:savings|save to|saving pocket|savings pocket)\b/.test(text)?'savings':'unsorted';
+  }
+  if(kind==='debt-payment'){
+    if(/\b(?:vehicle finance|car (?:loan|instalment|installment|repayment)|auto loan)\b/.test(text))return 'car';
+    if(/\b(?:credit card (?:repayment|payment)|card repayment)\b/.test(text))return 'credit-card';
+    if(/\b(?:mortgage (?:repayment|payment)|home loan (?:repayment|payment))\b/.test(text))return 'housing';
+    if(/\b(?:student loan repayment|education loan repayment)\b/.test(text))return 'education';
+    if(/\b(?:personal loan (?:repayment|payment|instalment|installment))\b/.test(text))return 'personal-loan';
+    return 'unsorted';
+  }
+  const regional=matchRegionalCategory(description,region);
+  if(regional)return regional.category;
+  if(/\b(?:bank (?:charge|fee)|service (?:charge|fee)|account (?:fee|charge)|transaction fee|payshap fee|monthly fee|commission fee|fees?)\b/.test(text))return 'fees';
+  if(/\b(?:netflix|spotify|showmax|disney\+?|youtube premium|subscription|membership|gym|icloud|apple music)\b/.test(text))return 'subscriptions';
+  if(/\b(?:rent|rental|housing|board payment|body corporate|levy)\b/.test(text))return 'housing';
+  if(/\b(?:grocery|groceries|supermarket)\b/.test(text))return 'groceries';
+  if(region==='ZA'&&/\b(?:checkers|pick n pay|pnp|spar|food lovers|foodlovers|shoprite)\b/.test(text))return 'groceries';
+  if(/\b(?:fuel|petrol|diesel|transport|uber|bolt ride|taxi|bus ticket|shell fuel|bp fuel)\b/.test(text))return 'transport';
+  if(region==='ZA'&&/\b(?:engen|caltex)\b/.test(text))return 'transport';
+  if(/\b(?:electricity|municipal|water bill|airtime|mobile data|fibre|wifi|internet bill|utilities)\b/.test(text))return 'utilities';
+  if(/\b(?:insurance|insurer|insurance premium|policy debit)\b/.test(text))return 'insurance';
+  if(/\b(?:pharmacy|doctor|hospital|clinic|medical aid|healthcare|dentist)\b/.test(text))return 'health';
+  if(/\b(?:dog food|cat food|pet food|pet store|veterinary|veterinarian|nexgard|bravecto|vet bill)\b/.test(text))return 'pets';
+  if(/\b(?:restaurant|takeaway|fast food|kfc|nandos|mcdonalds|steers|coffee shop|cafe|coffee|dessert)\b/.test(text))return 'dining';
+  if(/\b(?:haircut|hair cut|barber|hair salon|manicure|pedicure|grooming|toiletries)\b/.test(text))return 'personal-care';
+  if(/\b(?:vehicle service|car service|vehicle repair|car repair)\b/.test(text))return 'car';
+  return 'unsorted';
+}
+
+/** Scenario amounts are *illustrations* from approved entries, not AI predictions or guaranteed savings. */
+export function cycleCashflowCutIdeas(entries:ExpenseEntry[],cycleStart:string,currency:string){
+  const selected=cycleEntries(entries,cycleStart,currency).filter(e=>e.kind==='expense'&&e.category!=='unsorted');
+  const targets=[
+    {category:'subscriptions' as const,rate:0.20,action:'Check unused memberships, gym charges and streaming renewals before cancelling.'},
+    {category:'fees' as const,rate:0.15,action:'Compare actual bank charges and payment methods; avoid fees you can safely reduce.'},
+    {category:'transport' as const,rate:0.10,action:'Review repeated trips and fuel costs; preserve essential commuting.'},
+    {category:'groceries' as const,rate:0.05,action:'Compare prices and reduce waste without cutting essential food.'}
+  ];
+  const ideas=targets.map(target=>{
+    const recorded=selected.filter(e=>e.category===target.category).reduce((sum,e)=>sum+e.amount,0);
+    return {...target,recorded,illustrativeSavings:Math.round(recorded*target.rate*100)/100};
+  }).filter(x=>x.recorded>0&&x.illustrativeSavings>0);
+  return {ideas,totalIllustrativeSavings:Math.round(ideas.reduce((sum,x)=>sum+x.illustrativeSavings,0)*100)/100};
+}
+/** Legacy “other” was the importer’s fallback; treat it as needing optional
+ * category review for display, without mutating older encrypted records. */
+export const expenseCategoryNeedsSorting=(category:ExpenseCategory)=>category==='unsorted'||category==='other';
 const pad=(n:number)=>String(n).padStart(2,'0');
 const iso=(year:number, monthIndex:number, day:number)=>String(year)+'-'+pad(monthIndex+1)+'-'+pad(day);
 function dateParts(date:string) {
@@ -95,24 +167,34 @@ export function cycleEntries(entries:ExpenseEntry[], cycleStart:string, currency
 }
 export function cycleAnalysis(entries:ExpenseEntry[], cycleStart:string, currency:string, budgetInput='') {
   const within=cycleEntries(entries,cycleStart,currency);
-  const sum=(kind:ExpenseKind)=>within.filter(e=>e.kind===kind).reduce((a,e)=>a+e.amount,0);
-  const income=sum('income'),expenses=sum('expense'),debtPayments=sum('debt-payment'),transfers=sum('transfer');
-  const outflow=expenses+debtPayments;
+  // Sum integer cents before converting to display currency. Fail closed if a
+  // dataset exceeds the range in which JS can represent every cent exactly.
+  const cents=(amount:number)=>Math.round(amount*100);
+  const addCents=(a:number,b:number)=>{const result=a+b;if(!Number.isSafeInteger(result))throw Error('Recorded total exceeds safe currency range.');return result;};
+  const totalCents=(rows:ExpenseEntry[])=>rows.reduce((a,e)=>addCents(a,cents(e.amount)),0);
+  const sum=(kind:ExpenseKind)=>totalCents(within.filter(e=>e.kind===kind));
+  const incomeCents=sum('income'),expenseCents=sum('expense'),debtCents=sum('debt-payment'),transferCents=sum('transfer');
+  const outflowCents=addCents(expenseCents,debtCents);
+  const income=incomeCents/100,expenses=expenseCents/100,debtPayments=debtCents/100,transfers=transferCents/100,outflow=outflowCents/100;
+  const unsorted=within.filter(e=>expenseCategoryNeedsSorting(e.category));
+  const unsortedOutflow=totalCents(unsorted.filter(e=>e.kind==='expense'||e.kind==='debt-payment'))/100;
+  const unsortedIncome=totalCents(unsorted.filter(e=>e.kind==='income'))/100;
   const budget=budgetInput.trim()?parseMoneyAmount(budgetInput):null;
   const percent=budget&&budget>0?outflow/budget*100:null;
-  const byCategory=EXPENSE_CATEGORIES.map(c=>({
+  const byCategory=EXPENSE_CATEGORIES.filter(c=>c.value!=='other').map(c=>({
     category:c.value,label:c.label,
-    amount:within.filter(e=>e.category===c.value && (e.kind==='expense'||e.kind==='debt-payment')).reduce((a,e)=>a+e.amount,0),
+    amount:totalCents(within.filter(e=>(e.category===c.value || c.value==='unsorted'&&e.category==='other') &&
+      (e.kind==='expense'||e.kind==='debt-payment')))/100,
   })).filter(x=>x.amount>0).sort((a,b)=>b.amount-a.amount);
   // Payment-app totals only represent manually recorded outflows, not bank feeds.
   const byPaymentMethod=Object.values(within.filter(e=>e.kind==='expense'||e.kind==='debt-payment')
     .reduce<Record<string,{app:string;amount:number;count:number}>>((acc,e)=>{
       const key=e.paidVia.trim().toLowerCase();
       if(!acc[key])acc[key]={app:e.paidVia.trim(),amount:0,count:0};
-      acc[key].amount+=e.amount;
+      acc[key].amount=addCents(acc[key].amount,cents(e.amount));
       acc[key].count++;
       return acc;
-    },{})).sort((a,b)=>b.amount-a.amount).slice(0,8);
+    },Object.create(null))).map(x=>({...x,amount:x.amount/100})).sort((a,b)=>b.amount-a.amount).slice(0,8);
   const flags:string[]=[];
   if(budget!==null && outflow>budget)flags.push('Recorded spending and repayments exceed your chosen cycle limit. Pause nonessential purchases and review recurring bills.');
   else if(percent!==null && percent>=80)flags.push('You have used at least 80% of the cycle spending limit. Keep cash available for bills not yet recorded.');
@@ -120,6 +202,7 @@ export function cycleAnalysis(entries:ExpenseEntry[], cycleStart:string, currenc
   if(within.some(e=>e.kind==='expense' && ['subscriptions','fees'].includes(e.category)))
     flags.push('Review bank fees, subscriptions and gym charges for services you no longer use.');
   if(transfers>0)flags.push('Internal transfers are tracked separately from spending. Reconcile them before classifying any as leakage.');
+  if(unsorted.length>0)flags.push('Unsorted entries need optional category review; they remain included in the correct income/outflow/transfer movement, not automatically treated as waste.');
   if(within.some(e=>e.kind==='expense' && /virtual.card|cash.advance/i.test(e.description+' '+e.note)))
     flags.push('Review virtual-card loads and cash advances: verify their destination and any associated fees.');
   const latestBalances=within.filter(e=>e.kind==='debt-payment' && typeof e.remainingBalance==='number')
@@ -127,7 +210,8 @@ export function cycleAnalysis(entries:ExpenseEntry[], cycleStart:string, currenc
     .filter((e,i,arr)=>arr.findIndex(x=>(x.accountLabel||x.category)===(e.accountLabel||e.category))===i)
     .map(e=>({account:e.accountLabel||e.category,balance:e.remainingBalance!,date:e.date}));
   return {cycle:salaryCycle(cycleStart),count:within.length,income,expenses,debtPayments,transfers,outflow,
-    recordedDifference:income-outflow,budget,percent,byCategory,byPaymentMethod,flags,latestBalances};
+    recordedDifference:addCents(incomeCents,-outflowCents)/100,budget,percent,byCategory,byPaymentMethod,flags,latestBalances,
+    unsortedCount:unsorted.length,unsortedOutflow,unsortedIncome};
 }
 
 /** Compare only two FINISHED salary cycles; do not overstate an incomplete month. */
