@@ -3,6 +3,7 @@
  * Never mutates financial records and never moves money or places trades.
  */
 import {answerFromOfflineOwnerBudget, type OfflineOwnerBudgetSummary} from './offlineOwnerBudget.ts';
+import {previewTransactionEntry} from './transactionEntryPreview.ts';
 import {answerFromOfflineFinanceDocs} from './offlineFinanceDocs.ts';
 import type {LocalFinanceDocument} from './localFinanceDocs.ts';
 
@@ -25,7 +26,7 @@ export type CompassCommandContext = {
 };
 export type CompassCommandResult = {
   type: 'answer' | 'navigate' | 'unknown';
-  source?: 'local-owner-budget' | 'local-finance-documents';
+  source?: 'local-owner-budget' | 'local-finance-documents' | 'local-transaction-preview';
   reply: string;
   needsHistoricalSources?: boolean;
   destination?: '/' | '/markets' | '/debt' | '/expenses' | '/drafts' | '/assistant';
@@ -57,6 +58,8 @@ export function interpretCompassCommand(raw: string, ctx: CompassCommandContext)
   const path = navigations.find(p => p.regex.test(q));
   if (path) return { type:'navigate', destination:path.to, reply:path.response };
 
+  const entryPreview=previewTransactionEntry(raw);
+  if(entryPreview!==null)return {type:'answer',source:'local-transaction-preview',reply:entryPreview};
   const documentedAnswer=answerFromOfflineFinanceDocs(raw,ctx.localFinanceDocuments);
   if(documentedAnswer)return {type:'answer',source:'local-finance-documents',reply:documentedAnswer};
   const spentQuery=/\b(how much|what|total|summary|overview)\b/.test(q) &&
