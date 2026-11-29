@@ -8,15 +8,29 @@ const isDated=(date:string)=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&
 export function accountTransactionHistory(
   accounts:HistoryAccount[],entries:ExpenseEntry[],currency:string
 ):{groups:AccountHistoryGroup[];unlinked:ExpenseEntry[]}{
-  const known=new Set(accounts.map(a=>a.id));
   const eligible=(Array.isArray(entries)?entries:[]).filter(e=>e&&
     e.currency===currency&&isDated(e.date)&&Number.isFinite(e.amount)&&e.amount>0);
   const ordered=[...eligible].sort((a,b)=>b.date.localeCompare(a.date)||b.recordedAt.localeCompare(a.recordedAt));
+  // Index explicit account links in a single pass rather than rescanning
+  // the entire ledger for every account. Totals accumulate in integer cents.
+  const indexed=new Map<string,{entries:ExpenseEntry[];inflow:number;outflow:number}>();
+  for(const account of accounts)indexed.set(account.id,{entries:[],inflow:0,outflow:0});
+  const unlinked:ExpenseEntry[]=[];
+  const addCents=(total:number,amount:number)=>{
+    const next=total+Math.round(amount*100);
+    if(!Number.isSafeInteger(next))throw Error('Recorded total exceeds safe currency range.');
+    return next;
+  };
+  for(const row of ordered){
+    const group=row.debtAccountId?indexed.get(row.debtAccountId):undefined;
+    if(!group){unlinked.push(row);continue;}
+    group.entries.push(row);
+    if(row.kind==='income')group.inflow=addCents(group.inflow,row.amount);
+    else if(row.kind==='expense'||row.kind==='debt-payment')group.outflow=addCents(group.outflow,row.amount);
+  }
   const groups=accounts.map(a=>{
-    const rows=ordered.filter(e=>e.debtAccountId===a.id);
-    return {id:a.id,name:a.name,entries:rows,
-      inflow:rows.filter(e=>e.kind==='income').reduce((n,e)=>n+e.amount,0),
-      outflow:rows.filter(e=>e.kind==='expense'||e.kind==='debt-payment').reduce((n,e)=>n+e.amount,0)};
+    const group=indexed.get(a.id)!;
+    return {id:a.id,name:a.name,entries:group.entries,inflow:group.inflow/100,outflow:group.outflow/100};
   });
-  return {groups,unlinked:ordered.filter(e=>!e.debtAccountId||!known.has(e.debtAccountId))};
+  return {groups,unlinked};
 }
