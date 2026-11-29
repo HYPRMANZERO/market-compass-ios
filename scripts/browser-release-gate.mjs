@@ -957,12 +957,21 @@ async function main(){
     await waitFor(()=>tab.invoke(function(){
       return !!document.querySelector('[aria-label="Cash-flow review from Spend"]');
     }),'cash-flow review appears in conversation');
-    const handoff=await tab.invoke(function(){
+    const handoff=await tab.invoke(async function(){
       const panel=document.querySelector('[aria-label="Cash-flow review from Spend"]');
       const editor=document.querySelector('textarea[aria-describedby="mc-composer-hint"]');
+      const root=document.documentElement;
+      const before=window.scrollY;
+      window.scrollTo(0,99999);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const rootLocked=root.classList.contains('mc-assistant-route') &&
+        getComputedStyle(root).overflowY==='hidden' &&
+        getComputedStyle(document.body).overflowY==='hidden' &&
+        getComputedStyle(document.querySelector('.mc-chat-log')).overflowY==='auto' &&
+        Math.abs(window.scrollY-before)<=1;
       return {
         query:editor?.value||'',path:location.pathname,search:location.search,
-        text:panel?.textContent||'',rootLocked:getComputedStyle(document.body).position==='fixed',
+        text:panel?.textContent||'',rootLocked,
         links:[...document.querySelectorAll('a[href]')].filter(a=>a.getAttribute('href')?.includes('10400')).length
       };
     });
