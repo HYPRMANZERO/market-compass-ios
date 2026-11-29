@@ -13,6 +13,7 @@ import { currentAssistantEdition } from '@/lib/assistantEdition';
 import SavedCategoryReview from '@/components/SavedCategoryReview';
 import {applySavedCategoryChanges,allowedSavedCategory} from '@/lib/savedCategoryReview';
 import {expenseCategoryNeedsSorting} from '@/lib/monthlyExpenses';
+import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
 import OwnerBudgetDraftEditor from '@/components/OwnerBudgetDraftEditor';
 
@@ -1387,7 +1388,12 @@ function Assistant({ data, setData, onImportDocuments }: {
     })(),
   };
   return <>
-    <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Preparing Compass AI?</p>}><VoiceAssistant context={context} onNavigate={navigate} onImportDocuments={onImportDocuments} settings={data.desktopAi ?? DEFAULT_DESKTOP_AI}
+    <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Preparing Compass AI?</p>}><VoiceAssistant context={context} recordingEntries={data.expenseEntries??[]} recordingRegion={selectedRegion(data.region)}
+      recordingCurrency={data.currencyReviewRequired?'':data.currency} onRecordEntries={entries=>setData(old=>{
+        if(old.currencyReviewRequired||old.currency!=='ZAR')return old;
+        const next=appendConfirmedRows(old.expenseEntries??[],entries);
+        return next.added?{...old,expenseEntries:next.entries}:old;
+      })} onNavigate={navigate} onImportDocuments={onImportDocuments} settings={data.desktopAi ?? DEFAULT_DESKTOP_AI}
       onSettingsChange={next => setData(old => ({ ...old, desktopAi: next }))}
       queuedReadOnlyQuestions={Array.isArray(data.offlineAgentQuestions)?data.offlineAgentQuestions:[]}
       onQueueReadOnlyQuestion={question=>{
