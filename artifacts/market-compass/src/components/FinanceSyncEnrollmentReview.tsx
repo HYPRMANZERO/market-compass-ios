@@ -4,9 +4,12 @@ import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type Prepare
 import {enrollmentComparison,type SyncWorkspace} from '@/lib/financeSyncState';
 import {previewFinanceReconciliation,financeConflictEvidence,previewFinanceSourceChoices,type FinanceSourceChoice} from '@/lib/financeReconciliationPreview';
 
+import {previewRemoteDeletion} from '@/lib/financeDeletionReview';
+type DeletionPreview=Awaited<ReturnType<typeof previewRemoteDeletion>>;
 type Comparison=ReturnType<typeof enrollmentComparison>;
 type Reconciliation=ReturnType<typeof previewFinanceReconciliation>;
-export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,autoState,onStartAuto,onStopAuto,onRetryAuto}:{workspace:SyncWorkspace;
+export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,autoState,onStartAuto,onStopAuto,onRetryAuto,onApplyDeletion}:{workspace:SyncWorkspace;
+ onApplyDeletion:(credential:string,approval:{reviewDigest:string;documentsReviewed:boolean},permission:()=>boolean)=>Promise<{status:'reviewed-deletion-saved';revision:number}>;
  autoState:'stopped'|'paused'|'waiting'|'running'|'retrying'|'review';onStartAuto:(credential:string)=>void;onStopAuto:()=>void;onRetryAuto:()=>void;
  onEnroll:(remote:FinanceSnapshot)=>Promise<void>;
  onSend:(send:(op:PreparedFinanceMutation)=>Promise<SyncReceipt>)=>Promise<{status:'idle'|'acknowledged';revision:number}>;
@@ -18,6 +21,9 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,a
  const [choices,setChoices]=useState<FinanceSourceChoice[]>([]);
  const [actionBusy,setActionBusy]=useState(false);
  const [actionMessage,setActionMessage]=useState('');
+ const [deletion,setDeletion]=useState<{preview:DeletionPreview;remote:FinanceSnapshot;local:SyncWorkspace}|null>(null);
+ const [documentsReviewed,setDocumentsReviewed]=useState(false);
+ const [changesReviewed,setChangesReviewed]=useState(false);
  const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const requestId=useRef(0);
@@ -28,6 +34,36 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,a
  try{ledgerEndpoint(edition,window.location.origin);supported=true;}catch{/* Never send credentials from preview or unapproved origins. */}
  useEffect(()=>()=>{requestId.current++;},[]);
  useEffect(()=>{requestId.current++;setBusy(false);setReport(null);setChoices([]);setMessage('');},[workspace.expenseEntries,workspace.accounts,workspace.financeOutbox,workspace.currency]);
+ useEffect(()=>{setDeletion(null);setDocumentsReviewed(false);setChangesReviewed(false);},[workspace,autoState]);
+ const deletionCurrent=deletion!==null&&deletion.local===workspace&&!autoEnabled;
+ async function reviewDeletion(){
+  if(!supported||busy||actionBusy||autoEnabled||!workspace.financeSync||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
+  const local=latest.current,id=++requestId.current,token=credential;
+  setCredential('');setActionBusy(true);setActionMessage('');setDeletion(null);setReport(null);setDocumentsReviewed(false);setChangesReviewed(false);
+  const active=()=>mounted.current&&requestId.current===id&&latest.current===local&&document.visibilityState==='visible';
+  try{
+   const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token,canRequest:active});
+   const status=await client.status(),remote=await client.pull(status);
+   if(!active())return;
+   const preview=await previewRemoteDeletion(local,remote);
+   if(active())setDeletion({preview,remote,local});
+  }catch{if(mounted.current)setActionMessage('Deletion preview unavailable. Check for pending edits, a newer remote revision and the private connection. Nothing was changed.');}
+  finally{if(mounted.current)setActionBusy(false);}
+ }
+ async function applyDeletion(){
+  if(!supported||busy||actionBusy||!deletionCurrent||!deletion||!deletion.preview.canApprove||!changesReviewed||
+   (deletion.preview.documentReviewCount>0&&!documentsReviewed)||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
+  const reviewed=deletion,token=credential;
+  if(!window.confirm('Apply this exact reviewed financial revision? Removed records leave the active ledger, but the previous baseline is retained in encrypted recovery.'))return;
+  setCredential('');setActionBusy(true);setActionMessage('');
+  const permission=()=>mounted.current&&document.visibilityState==='visible';
+  try{
+   if(latest.current!==reviewed.local)throw Error('Review changed');
+   const result=await onApplyDeletion(token,{reviewDigest:reviewed.preview.reviewDigest,documentsReviewed},permission);
+   if(mounted.current){setDeletion(null);setActionMessage('Reviewed revision '+result.revision+' saved with encrypted recovery.');}
+  }catch{if(mounted.current)setActionMessage('Deletion save not confirmed. Compare again and check the encrypted save status.');}
+  finally{if(mounted.current)setActionBusy(false);}
+ }
  async function compare(){
   if(!supported||busy||actionBusy||autoEnabled||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
   const snapshot=latest.current;
@@ -35,7 +71,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,a
   const token=credential;
   // Credential is neither a banking password nor part of the workspace.
   // Clear the field immediately; use only this invocation's memory.
-  setCredential('');setBusy(true);setReport(null);setChoices([]);setMessage('');
+  setCredential('');setBusy(true);setDeletion(null);setReport(null);setChoices([]);setMessage('');
   try{
    const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token,canRequest:()=>mounted.current&&requestId.current===id});
    const status=await client.status();
@@ -94,6 +130,22 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,a
     {autoState==='review'&&<button type="button" onClick={onRetryAuto} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Retry after review</button>}
     <button type="button" onClick={onStopAuto} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Stop automatic synchronization</button>
    </>}
+  </div>}
+  {workspace.financeSync&&supported&&!autoEnabled&&<div className="mt-3 rounded-xl border border-border p-3">
+   <p className="text-[12px] font-semibold">Remote deletion review</p>
+   <p className="text-[11px] text-muted-foreground">Review the entire newer revision, including additions and edits. No automatic removal.</p>
+   <button type="button" disabled={busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void reviewDeletion()} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold disabled:opacity-40">Preview remote deletions</button>
+   {deletionCurrent&&deletion&&<div className="mt-2 space-y-2 text-[11px]">
+    <p>Revision {deletion.remote.revision}: {deletion.preview.removedRows.length} removed transactions; {deletion.preview.removedAccounts.length} removed accounts; {deletion.preview.formerlyLinkedRows.length} affected historical debt links.</p>
+    <p>Remaining orphan links: {deletion.preview.orphanRows.length}. Documents requiring review: {deletion.preview.documentReviewCount}.</p>
+    <details><summary>Removed records</summary><pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify({transactions:deletion.preview.removedRows,accounts:deletion.preview.removedAccounts},null,2)}</pre></details>
+    <details><summary>Complete incoming financial revision</summary><pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify({transactions:deletion.remote.rows,accounts:deletion.remote.accounts},null,2)}</pre></details>
+    {!deletion.preview.canApprove&&<p role="alert">Blocked: unresolved account links or recovery storage capacity.</p>}
+    <label className="flex gap-2"><input type="checkbox" checked={changesReviewed} onChange={e=>setChangesReviewed(e.target.checked)}/>I reviewed the complete incoming revision and removed records.</label>
+    {deletion.preview.documentReviewCount>0&&<label className="flex gap-2"><input type="checkbox" checked={documentsReviewed} onChange={e=>setDocumentsReviewed(e.target.checked)}/>I reviewed the saved documents and potential dependencies.</label>}
+    <p>Re-enter the dedicated credential above to apply. The prior financial baseline will be preserved in encrypted recovery.</p>
+    <button type="button" disabled={busy||actionBusy||!deletion.preview.canApprove||!changesReviewed||(deletion.preview.documentReviewCount>0&&!documentsReviewed)||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void applyDeletion()} className="min-h-12 w-full rounded-xl border border-border px-3 font-semibold disabled:opacity-40">Apply reviewed revision</button>
+   </div>}
   </div>}
   {actionMessage&&<p role="status" className="mt-2 text-[11px] leading-5">{actionMessage}</p>}
   {message&&<p role="status" className="mt-2 text-[11px] leading-5">{message}</p>}
