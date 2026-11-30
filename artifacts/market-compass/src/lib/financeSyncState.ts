@@ -4,6 +4,7 @@
  * before network transmission or removing a queued operation. */
 import {outboxStatus,type FinanceWorkspace} from './financeOutbox.ts';
 import {prepareFinanceMutation,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from './financeSyncClient.ts';
+import {previewFinanceReconciliation} from './financeReconciliationPreview.ts';
 type Identified={id:string};
 function canonical(value:unknown):unknown{
  if(Array.isArray(value))return value.map(canonical);
@@ -34,7 +35,7 @@ export type SyncWorkspace=FinanceWorkspace & {financeSync?:FinanceSyncState};
 /** Only an explicitly reviewed, identical baseline with no pending edits is
  * eligible. Non-identical histories must use a future reconciliation workflow. */
 export function enrollMatchingBaseline<T extends SyncWorkspace>(local:T,remote:FinanceSnapshot,approved:boolean):T{
- if(!approved||local.financeSync||enrollmentComparison(local,remote).requiresReview||
+ if(!approved||local.financeSync||enrollmentComparison(local,remote).requiresReview||previewFinanceReconciliation(local,remote).requiresResolution||
  !/^[a-f0-9]{32}$/.test(remote.authorityId)||!Number.isSafeInteger(remote.revision)||remote.revision<0)throw Error('Initial reconciliation required.');
  return {...local,financeSync:{version:1,authorityId:remote.authorityId,revision:remote.revision,prepared:null}};
 }
