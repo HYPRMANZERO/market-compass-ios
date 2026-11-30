@@ -1,16 +1,20 @@
 import {useEffect,useState} from 'react';
+import {ledgerEndpoint} from '@/lib/financeSyncClient';
 import {currentAssistantEdition} from '@/lib/assistantEdition';
 import {fetchGlobalDeployment,GLOBAL_STATUS_INTERVAL_MS,type GlobalDeployment} from '@/lib/globalDeploymentStatus';
 export function useGlobalDeploymentStatus(){
  const [status,setStatus]=useState<GlobalDeployment|null>(null);
  useEffect(()=>{
   if(!import.meta.env.PROD)return;
+  const edition=currentAssistantEdition();
+  try{ledgerEndpoint(edition,window.location.origin);}catch{return;}
+
   // A single bounded poll while this view is mounted, online and foregrounded.
   let disposed=false,busy=false,last=0;
   const check=async()=>{
    if(disposed||busy||!navigator.onLine||document.visibilityState!=='visible'||Date.now()-last<GLOBAL_STATUS_INTERVAL_MS)return;
    busy=true;last=Date.now();
-   try{const next=await fetchGlobalDeployment(currentAssistantEdition());if(!disposed)setStatus(next);}
+   try{const next=await fetchGlobalDeployment(edition);if(!disposed)setStatus(next);}
    finally{busy=false;}
   };
   void check();const interval=window.setInterval(()=>void check(),GLOBAL_STATUS_INTERVAL_MS);
