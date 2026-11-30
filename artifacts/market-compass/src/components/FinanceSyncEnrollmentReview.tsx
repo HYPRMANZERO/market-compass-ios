@@ -105,7 +105,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
     {report.reconciliation.journalNeedsReview&&<p>Offline journal requires review.</p>}
     <p className="mt-1 text-muted-foreground">Possible duplicates are not confirmed matches. Candidates are preview only; no records are merged, uploaded or deleted.</p>
    </div>
-   {report.comparison.requiresReview&&<FinanceSourceReview key={report.revision} workspace={workspace} remote={report.remote} choices={choices} onChoices={setChoices}/>}
+   {(report.comparison.requiresReview||report.reconciliation.requiresResolution)&&<FinanceSourceReview key={report.revision} workspace={workspace} remote={report.remote} choices={choices} onChoices={setChoices}/>}
    <p className="mt-2 font-semibold">{(report.comparison.requiresReview||report.reconciliation.requiresResolution)?'Reconciliation required before enrollment. No automatic merge.':'Matching baseline. Review and explicitly enroll before sending.'}</p>
    {!workspace.financeSync&&!report.comparison.requiresReview&&!report.reconciliation.requiresResolution&&<button type="button" disabled={busy||actionBusy} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
   </div>}
