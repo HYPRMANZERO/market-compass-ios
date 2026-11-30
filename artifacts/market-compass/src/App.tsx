@@ -17,6 +17,7 @@ import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
 import FinanceSyncEnrollmentReview from '@/components/FinanceSyncEnrollmentReview';
 import SignedFinanceEnrollment from '@/components/SignedFinanceEnrollment';
+import PwaUpdateNotice from '@/components/PwaUpdateNotice';
 import {commitReviewedMatchingEnrollment} from '@/lib/financeEnrollmentAtomic';
 import type {SignedEnrollmentInput} from '@/lib/financeEnrollmentInput';
 import {enrollMatchingBaseline,type FinanceSyncState} from '@/lib/financeSyncState';
@@ -402,7 +403,7 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
   const [busy, setBusy] = useState(false);
   const busyRef=useRef(false);
   const run = async (action: () => Promise<void>) => { if(busyRef.current)throw Error('Vault action already running.');busyRef.current=true;setBusy(true); try { await action(); } finally { busyRef.current=false;setBusy(false); } };
-  return <main className="mc-vault-entry fin-vault flex min-h-[100dvh] flex-col px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))] text-white sm:justify-center">
+  return <><PwaUpdateNotice locked={!vault.initializing} canApply={()=>!busyRef.current&&!entered}/><main className="mc-vault-entry fin-vault flex min-h-[100dvh] flex-col px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))] text-white sm:justify-center">
     <div className="mx-auto w-full max-w-[390px]">
       <div className="mb-4 flex items-center gap-3 px-1">
         <span className="fin-brandmark grid h-11 w-11 shrink-0 place-items-center"><Compass size={22}/></span>
@@ -450,7 +451,7 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
       <div className="mt-4 flex items-center justify-center gap-2 text-center text-[10px] text-white/70"><ShieldCheck size={13}/> Encrypted on your device · Offline-ready</div>
       <p className="mt-1.5 text-center text-[10px] leading-4 text-white/60">Keep your password and exported encrypted backup safe.</p>
     </div>
-  </main>;
+  </main></>;
 }
 
 // Product edition is selected at build time where available. Server privileges are independent.
@@ -1578,7 +1579,7 @@ function NotFound() {
 function Router() {
   const vault = useWorkspaceVault();
   if (!vault.password) return <VaultScreen vault={vault} />;
-  return <UnlockedRouter vault={vault} />;
+  return <><PwaUpdateNotice locked={false}/><UnlockedRouter vault={vault} /></>;
 }
 function OfflineOnlyBanner() {
   // Security and provider limitations are available under Vault & Settings.
