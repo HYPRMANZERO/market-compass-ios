@@ -15,6 +15,7 @@ import {applySavedCategoryChanges,allowedSavedCategory} from '@/lib/savedCategor
 import {expenseCategoryNeedsSorting} from '@/lib/monthlyExpenses';
 import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
+import FinanceSyncEnrollmentReview from '@/components/FinanceSyncEnrollmentReview';
 import {applyConfirmedDebtBalances} from '@/lib/debtBalanceReview';
 import DebtRepaymentProgress from '@/components/DebtRepaymentProgress';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
@@ -1484,6 +1485,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} local change batch(es) awaiting future synchronization. {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} No records have been sent to HYPRBOX by this queue.</p>
         {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
       </div>
+      <FinanceSyncEnrollmentReview workspace={data}/>
       <div className="rounded-xl border border-border bg-muted/40 p-3">
         <div className="flex items-center justify-between"><span className="text-[12px] font-bold">Local currency &amp; region</span><span className="rounded-full bg-background px-2.5 py-1 text-[11px] font-bold">{data.currency}</span></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
