@@ -16,6 +16,9 @@ import {expenseCategoryNeedsSorting} from '@/lib/monthlyExpenses';
 import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
 import FinanceSyncEnrollmentReview from '@/components/FinanceSyncEnrollmentReview';
+import SignedFinanceEnrollment from '@/components/SignedFinanceEnrollment';
+import {commitReviewedMatchingEnrollment} from '@/lib/financeEnrollmentAtomic';
+import type {SignedEnrollmentInput} from '@/lib/financeEnrollmentInput';
 import {enrollMatchingBaseline,type FinanceSyncState} from '@/lib/financeSyncState';
 import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
 import {createFinanceSyncCycle} from '@/lib/financeSyncCycle';
@@ -346,6 +349,21 @@ function useWorkspaceVault() {
     const client=createFinanceSyncClient({edition:currentAssistantEdition(),pageOrigin:window.location.origin,credential,canRequest:session.isActive});
     return runReviewedDeletion({...session,client,approval});
   },permission);
+  const enrollLockedFinance=async(input:SignedEnrollmentInput,entered:string,permission:()=>boolean)=>{
+    if(passwordRef.current||financeActionRunning.current||!permission())throw Error('Enrollment requires an idle locked vault.');
+    financeActionRunning.current=true;
+    const epoch=++sessionEpoch.current;
+    const active=()=>sessionEpoch.current===epoch&&!passwordRef.current&&permission();
+    try{
+      await writeQueue.current.catch(()=>{});
+      if(!active())throw Error('Locked session changed.');
+      const client=createFinanceSyncClient({edition:currentAssistantEdition(),pageOrigin:window.location.origin,credential:input.credential,canRequest:active});
+      const result=await commitReviewedMatchingEnrollment({...input,approved:true,password:entered,isActive:active,client});
+      if(result.status!=='enrolled')throw Error('Enrollment not confirmed.');
+      // Remain locked; the next unlock must reload the committed ciphertext.
+      committedRecord.current=null;committedWorkspace.current=null;setHasVault(true);
+    }finally{financeActionRunning.current=false;}
+  };
   const startFinanceAuto=(credential:string)=>{
     if(!passwordRef.current||financeScheduler.current||financeActionRunning.current||!currentWorkspace.current.financeSync)throw Error('Unlock and enroll the workspace before enabling automatic synchronization.');
     if(!/^[A-Za-z0-9_-]{64,128}$/.test(credential))throw Error('Dedicated ledger credential required.');
@@ -360,7 +378,7 @@ function useWorkspaceVault() {
     financeScheduler.current=scheduler;scheduler.start();
   };
   const retryFinanceAuto=()=>financeScheduler.current?.retry();
-  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,enrollLockedFinance,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -371,7 +389,8 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
   const vaultOrigin=typeof window!=='undefined'?window.location.host:'';
   const [entered, setEntered] = useState('');
   const [busy, setBusy] = useState(false);
-  const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } finally { setBusy(false); } };
+  const busyRef=useRef(false);
+  const run = async (action: () => Promise<void>) => { if(busyRef.current)throw Error('Vault action already running.');busyRef.current=true;setBusy(true); try { await action(); } finally { busyRef.current=false;setBusy(false); } };
   return <main className="mc-vault-entry fin-vault flex min-h-[100dvh] flex-col px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))] text-white sm:justify-center">
     <div className="mx-auto w-full max-w-[390px]">
       <div className="mb-4 flex items-center gap-3 px-1">
@@ -402,12 +421,13 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
         {vault.error && <p role="alert" className="mt-3 rounded-xl bg-destructive/10 p-3 text-[12px] text-destructive">{vault.error}</p>}
         {vault.initializing ? <p className="mt-4 text-[12px]">Opening your encrypted storage…</p> : <>
           <label className="mt-4 block text-[12px] font-semibold" htmlFor="vault-password">{vault.hasVault ? 'Vault password' : 'Choose a password (12+ characters)'}</label>
-          <input id="vault-password" type="password" autoComplete="off" value={entered} onChange={e => setEntered(e.target.value)}
+          <input id="vault-password" type="password" autoComplete="off" disabled={busy} value={entered} onChange={e => setEntered(e.target.value)}
             className="mt-2 h-12 min-h-12 w-full rounded-xl border border-input bg-background px-3.5 text-[16px]" style={{minHeight:48}} placeholder="Enter your private password" />
           <button type="button" disabled={busy || !entered} onClick={() => { void run(() => vault.hasVault ? vault.unlock(entered) : vault.create(entered)); }}
             className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-[13px] font-bold text-primary-foreground disabled:opacity-40">
             <ShieldCheck size={17}/>{busy ? 'Opening…' : vault.hasVault ? 'Unlock Market Compass' : 'Create encrypted workspace'}
           </button>
+          {vault.hasVault&&<SignedFinanceEnrollment busy={busy} password={entered} onApply={(input,password,active)=>run(()=>vault.enrollLockedFinance(input,password,active))}/>}
           <details className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-3 text-[12px]">
             <summary className="cursor-pointer font-semibold">Restore from encrypted backup</summary>
             <p className="mt-2 leading-5 text-muted-foreground">Enter the backup password above. Restoring replaces the saved vault on this device.</p>
