@@ -55,6 +55,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  if(url.pathname===new URL('deployment-status.json',scope).pathname)return; // Never cache release telemetry.
   if (url.pathname.includes('/api/') || url.pathname.includes('/auth/') || req.headers.has('Authorization')) return;
 
   if (req.mode === 'navigate') {
