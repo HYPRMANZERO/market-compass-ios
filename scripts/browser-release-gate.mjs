@@ -300,9 +300,9 @@ async function main(){
 
     const syncEnrollment=await tab.invoke(()=>{
       const panel=document.querySelector('[aria-label="Private ledger enrollment review"]');
-      return {present:!!panel,credentialInput:!!panel?.querySelector('input[type="password"]'),notice:panel?.textContent.includes('approved installed editions')};
+      return {present:!!panel,credentialInput:!!panel?.querySelector('input[type="password"]'),notice:panel?.textContent.includes('approved installed editions'),autoControl:[...panel?.querySelectorAll('button')??[]].some(b=>b.textContent.includes('Enable automatic synchronization'))};
     });
-    assert.deepEqual(syncEnrollment,{present:true,credentialInput:false,notice:true},'unapproved synthetic origin must not accept ledger credentials');
+    assert.deepEqual(syncEnrollment,{present:true,credentialInput:false,notice:true,autoControl:false},'unapproved synthetic origin must not accept ledger credentials or enable automatic sync');
     console.log('PASS: sync enrollment is visible but denies credential entry on unapproved origins');
 
 
