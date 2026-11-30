@@ -756,7 +756,7 @@ async function main(){
       window.scrollTo(0,999999);
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       return {
-        bodyFixed:style.position==='fixed',
+        bodyRelative:style.position==='relative',
         bodyHidden:style.overflowY==='hidden',
         rootHidden:root.overflowY==='hidden',
         scrollBefore:before,
@@ -765,7 +765,7 @@ async function main(){
         chatTouchAction:chat?.touchAction
       };
     });
-    assert.equal(scrollBoundary.bodyFixed,true,'keyboard must freeze outer document to prevent iPhone rubber-band header reveal');
+    assert.equal(scrollBoundary.bodyRelative,true,'keyboard must retain resting body positioning while overflow stays locked');
     assert.equal(scrollBoundary.bodyHidden,true,'keyboard must clip the body behind the conversation');
     assert.equal(scrollBoundary.rootHidden,true,'keyboard must clip the document root behind the conversation');
     assert.equal(scrollBoundary.chatOverflow,'auto','messages remain individually scrollable');
@@ -811,7 +811,24 @@ async function main(){
     assert.ok(keyboardRestored.gap!==null&&Math.abs(keyboardRestored.gap)<=5,
       'no blank band when the keyboard closes: '+JSON.stringify(keyboardRestored));
     assert.equal(keyboardRestored.overflow,false,'keyboard dismissal must preserve viewport width');
-    console.log('PASS: synthetic keyboard open/close keeps composer visible and nav seamless');
+    // A second keyboard cycle with blur BEFORE viewport expansion models
+    // the WebKit permission-dialog / keyboard-dismiss ordering.
+    await tab.invoke(()=>document.querySelector('textarea.mc-composer-input').focus());
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-input-focused')),'second keyboard focus');
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:520,deviceScaleFactor:3,mobile:true});
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),'second keyboard contraction');
+    await tab.invoke(()=>document.querySelector('textarea.mc-composer-input').blur());
+    await waitFor(()=>tab.invoke(()=>!document.documentElement.classList.contains('mc-chat-input-focused')),'blur before viewport expansion');
+    assert.equal(await tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),true,'early blur must not restore dock while keyboard is still visible');
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
+    await waitFor(()=>tab.invoke(()=>!document.documentElement.classList.contains('mc-chat-keyboard-open')),'second keyboard recovery');
+    await waitFor(()=>tab.invoke(()=>{
+      const nav=document.querySelector('.mc-mobile-tabbar').getBoundingClientRect();
+      const page=document.querySelector('.mc-assistant-page').getBoundingClientRect();
+      const visual=window.visualViewport;
+      return Math.abs(nav.top-page.bottom)<=5&&Math.abs(nav.bottom-((visual?.height??innerHeight)+(visual?.offsetTop??0)))<=5&&Math.abs(scrollY)<=1;
+    }),'second keyboard recovery restores actual bottom anchor and document scroll');
+    console.log('PASS: both keyboard dismissal sequences restore composer and dock geometry');
 
     // Bank consent lives in the inline + drawer, not the initial chat viewport.
     await tab.invoke(function(){
