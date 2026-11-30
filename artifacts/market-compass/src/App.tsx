@@ -1548,8 +1548,8 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     <div className="space-y-3 border-t border-border px-4 pb-4 pt-3">
       <p className="text-[12px] leading-5 text-muted-foreground">Your debt details and market history stay in this device's encrypted vault. Installing Market Compass on a second device does not automatically sync it. Back up your vault to move it safely.</p>
       <div className="rounded-xl border border-border bg-muted/40 p-3" aria-label="Private synchronization status">
-        <p className="text-[12px] font-bold">Private synchronization · Not connected</p>
-        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} local change batch(es) awaiting future synchronization. {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} No records have been sent to HYPRBOX by this queue.</p>
+        <p className="text-[12px] font-bold">Private synchronization · {data.financeSync?'Manual enrollment':'Not connected'}</p>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} pending local change batch(es). {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} {data.financeSync?'Manual send only. Remote updates are not automatically applied.':'This device has not enrolled a matching baseline.'}</p>
         {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
       </div>
       <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch}/>
