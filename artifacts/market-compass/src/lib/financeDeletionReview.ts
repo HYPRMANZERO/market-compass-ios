@@ -7,8 +7,8 @@ import {outboxStatus,type SyncAccount} from './financeOutbox.ts';
 import type {SyncWorkspace} from './financeSyncState.ts';
 import type {ExpenseEntry} from './monthlyExpenses.ts';
 import type {FinanceSnapshot,createFinanceSyncClient} from './financeSyncClient.ts';
-type Recovery={schema:'finance-deletion-recovery-v1';reviewDigest:string;authorityId:string;fromRevision:number;toRevision:number;rows:ExpenseEntry[];accounts:SyncAccount[]};
-type Workspace=SyncWorkspace & {currencyReviewRequired?:boolean;localFinanceDocuments?:unknown[];financeDeletionRecovery?:Recovery[]};
+export type FinanceDeletionRecovery={schema:'finance-deletion-recovery-v1';reviewDigest:string;authorityId:string;fromRevision:number;toRevision:number;rows:ExpenseEntry[];accounts:SyncAccount[]};
+type Workspace=SyncWorkspace & {currencyReviewRequired?:boolean;localFinanceDocuments?:unknown[];financeDeletionRecovery?:FinanceDeletionRecovery[]};
 const fail=()=>{throw Error('Remote deletion requires fresh review. Local records preserved.');};
 const MAX_ARCHIVES=10,MAX_ARCHIVE_BYTES=8*1024*1024;
 const bytes=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value));
@@ -41,7 +41,7 @@ export async function previewRemoteDeletion(local:Workspace,remote:FinanceSnapsh
  // Existing summaries are not proven foreign-key links. Flag every saved
  // document for owner review rather than guessing a match from labels.
  const reviewDigest=await sha({schema:'finance-deletion-review-v1',local,remote});
- const archive:Recovery={schema:'finance-deletion-recovery-v1',reviewDigest,authorityId:sync.authorityId,fromRevision:sync.revision,toRevision:remote.revision,rows:local.expenseEntries,accounts:local.accounts};
+ const archive:FinanceDeletionRecovery={schema:'finance-deletion-recovery-v1',reviewDigest,authorityId:sync.authorityId,fromRevision:sync.revision,toRevision:remote.revision,rows:local.expenseEntries,accounts:local.accounts};
  const prior=local.financeDeletionRecovery??[];
  if(!Array.isArray(prior)||prior.length>MAX_ARCHIVES||prior.some(a=>!a||a.schema!=='finance-deletion-recovery-v1'||!Array.isArray(a.rows)||!Array.isArray(a.accounts)))fail();
  const capacity=prior.length<MAX_ARCHIVES&&bytes([...prior,archive]).byteLength<=MAX_ARCHIVE_BYTES;
