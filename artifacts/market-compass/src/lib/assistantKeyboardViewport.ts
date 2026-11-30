@@ -15,6 +15,13 @@ export function isChatKeyboardVisible(
     restingViewportHeight-visibleViewportHeight>=140;
 }
 
+/** Blur may precede the keyboard's closing animation. Retain the open
+ * layout until the viewport has substantially recovered. */
+export function chatKeyboardPhase(focused:boolean,wasOpen:boolean,baseline:number,height:number):boolean {
+  if(!Number.isFinite(baseline)||!Number.isFinite(height)||height<=0)return false;
+  return wasOpen?baseline-height>=100:isChatKeyboardVisible(focused,baseline,height);
+}
+
 export function shouldBlockChatTouchScroll(
   scrollHost:{scrollTop:number;scrollHeight:number;clientHeight:number}|null,
   direction:number,
@@ -75,11 +82,12 @@ export function installAssistantKeyboardViewport():()=>void {
   let frame=0;
   let restoreTimer=0;
   let wasKeyboardOpen=false;
+  let recoveringUntil=0;
   const settleTimers=new Set<number>();
   const settle=()=>{
     // WebKit may dispatch the focus event before the keyboard has finished
     // resizing the visual viewport, especially in an installed Home Screen PWA.
-    for(const delay of [80,240,480]){
+    for(const delay of [80,240,480,750]){
       const timer=window.setTimeout(()=>{settleTimers.delete(timer);schedule();},delay);
       settleTimers.add(timer);
     }
@@ -93,11 +101,24 @@ export function installAssistantKeyboardViewport():()=>void {
     // Do not mistake a still-visible keyboard for a new resting height
     // during a transient blur. Recalibrate after viewport recovery or rotation.
     const width=Math.round(visual?.width??window.innerWidth);
-    if(!focused&&(height>=baseline-80||Math.abs(width-baselineWidth)>80)){
+    const rotated=Math.abs(width-baselineWidth)>80;
+    if(rotated&&!focused){
       baseline=Math.max(window.innerHeight,height);
       baselineWidth=width;
+      wasKeyboardOpen=false;
+      recoveringUntil=0;
+    }else if(!focused&&!wasKeyboardOpen&&Date.now()>=recoveringUntil&&height>=baseline-80){
+      // Do not shrink the known resting height during iOS's close animation.
+      baseline=Math.max(baseline,window.innerHeight,height);
+      baselineWidth=width;
     }
-    const keyboardOpen=isChatKeyboardVisible(focused,baseline,height);
+    const keyboardOpen=chatKeyboardPhase(focused,wasKeyboardOpen,baseline,height);
+    if(wasKeyboardOpen&&!keyboardOpen){
+      recoveringUntil=Date.now()+800;
+      root.style.removeProperty('--mc-chat-dock-top');
+      window.scrollTo(0,0);
+      settle();
+    }
     root.classList.toggle('mc-chat-input-focused',focused);
     root.classList.toggle('mc-chat-keyboard-open',keyboardOpen);
     if(!keyboardOpen){
@@ -125,11 +146,11 @@ export function installAssistantKeyboardViewport():()=>void {
       // Reset WebKit's document auto-pan even without a blur event.
       window.clearTimeout(restoreTimer);
       restoreTimer=window.setTimeout(()=>{
-        if(!root.classList.contains('mc-chat-keyboard-open'))window.scrollTo(0,0);
+        if(!root.classList.contains('mc-chat-keyboard-open')){window.scrollTo(0,0);schedule();}
       },240);
     }
     wasKeyboardOpen=keyboardOpen;
-    if(focused){
+    if(focused||keyboardOpen){
       root.style.setProperty('--mc-chat-visible-height',height+'px');
       root.style.setProperty('--mc-chat-visible-top',top+'px');
       root.style.setProperty('--mc-chat-visible-page-top',chatSurfaceVisibleTop(top,pageTop)+'px');
@@ -160,7 +181,7 @@ export function installAssistantKeyboardViewport():()=>void {
     // iOS may preserve the auto-panned document after dismissing the keyboard,
     // exposing the dark page background below the bottom tabs.
     restoreTimer=window.setTimeout(()=>{
-      if(!focused)window.scrollTo(0,0);
+      if(!focused&&!wasKeyboardOpen){window.scrollTo(0,0);schedule();}
     },250);
   };
   // WebKit can rubber-band the document even when CSS overflow is hidden.
@@ -190,6 +211,7 @@ export function installAssistantKeyboardViewport():()=>void {
   visual?.addEventListener('scroll',schedule);
   window.addEventListener('resize',schedule);
   window.addEventListener('pageshow',schedule);
+  window.addEventListener('scroll',schedule,{passive:true});
   schedule();
   return ()=>{
     if(frame)window.cancelAnimationFrame(frame);
@@ -204,6 +226,7 @@ export function installAssistantKeyboardViewport():()=>void {
     visual?.removeEventListener('scroll',schedule);
     window.removeEventListener('resize',schedule);
     window.removeEventListener('pageshow',schedule);
+    window.removeEventListener('scroll',schedule);
     root.classList.remove('mc-chat-input-focused','mc-chat-keyboard-open','mc-assistant-route');
     root.style.removeProperty('--mc-chat-visible-height');
     root.style.removeProperty('--mc-chat-visible-top');
