@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isChatKeyboardVisible,shouldBlockChatTouchScroll,assistantRestingViewportGeometry,chatSurfaceVisibleTop} from '../artifacts/market-compass/src/lib/assistantKeyboardViewport.ts';
+import {isChatKeyboardVisible,chatKeyboardPhase,shouldBlockChatTouchScroll,assistantRestingViewportGeometry,chatSurfaceVisibleTop} from '../artifacts/market-compass/src/lib/assistantKeyboardViewport.ts';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const app=read('../artifacts/market-compass/src/App.tsx');
 const css=read('../artifacts/market-compass/src/ionic-shell.css');
@@ -49,7 +49,8 @@ test('keyboard freezes the outer iPhone document but not message scrolling',()=>
   const body=css.match(/html\.mc-chat-keyboard-open body\s*\{([^}]+)\}/)?.[1]??'';
   const chat=css.match(/html\.mc-chat-keyboard-open \.mc-chat-log\s*\{([^}]+)\}/)?.[1]??'';
   assert.match(html,/overflow:\s*hidden\s*!important/);
-  assert.match(body,/position:\s*fixed\s*!important/);
+  assert.match(body,/position:\s*relative\s*!important/);
+  assert.match(body,/inset:\s*auto\s*!important/);
   assert.match(body,/height:\s*100dvh\s*!important/);
   assert.match(body,/overflow:\s*hidden\s*!important/);
   assert.match(css,/html\.mc-chat-keyboard-open #root,\s*html\.mc-chat-keyboard-open ion-app\.mc-ionic-app\s*\{[^}]*overflow:\s*hidden\s*!important/s);
@@ -138,4 +139,14 @@ test('focused chat surface follows the visible band, not a frozen page scroll',(
   // Defensive: junk input never produces a negative or NaN offset.
   assert.equal(chatSurfaceVisibleTop(Number.NaN,Number.NaN),0);
   assert.equal(chatSurfaceVisibleTop(-40,-10),0);
+});
+
+test('early blur keeps contracted keyboard geometry, and retained focus recovers when height returns',()=>{
+  assert.equal(chatKeyboardPhase(true,false,844,520),true);
+  assert.equal(chatKeyboardPhase(false,true,844,520),true);
+  assert.equal(chatKeyboardPhase(false,true,844,720),true);
+  assert.equal(chatKeyboardPhase(false,true,844,795),false);
+  assert.equal(chatKeyboardPhase(true,true,844,844),false);
+  assert.equal(chatKeyboardPhase(false,false,844,795),false);
+  assert.equal(chatKeyboardPhase(true,false,844,520),true);
 });
