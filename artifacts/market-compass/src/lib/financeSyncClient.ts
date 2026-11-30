@@ -8,6 +8,11 @@ export const PRIMARY_SYNC_ORIGIN='https://hyprbox.taila14c4b.ts.net';
 export const FINANCE_SYNC_ORIGIN='https://concrete-sharper-depict.ngrok-free.dev';
 const ID=/^[a-f0-9]{32}$/,TOKEN=/^[A-Za-z0-9_-]{64,128}$/;
 const MAX_REQUEST=32*1024,MAX_REPLY=256*1024;
+/** Only explicitly classified temporary transport errors may be retried by
+ * the foreground scheduler. Conflicts, authorization and invalid data stop. */
+export class FinanceTemporaryTransportError extends Error{
+ constructor(){super('Ledger temporarily unavailable; keep pending changes.');this.name='FinanceTemporaryTransportError';}
+}
 const size=(s:string)=>new TextEncoder().encode(s).byteLength;
 const revision=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -69,18 +74,23 @@ function snapshotAccount(value:unknown):SyncAccount{
  return a;
 }
 export type SyncReceipt={operationId:string;authorityId:string;revision:number;count:number;status:'committed'|'replayed'};
-export function createFinanceSyncClient({edition,pageOrigin,credential,fetchImpl=fetch}:{
- edition:'personal'|'finance';pageOrigin:string;credential:string;fetchImpl?:typeof fetch;
+export function createFinanceSyncClient({edition,pageOrigin,credential,fetchImpl=fetch,canRequest=()=>true}:{
+ edition:'personal'|'finance';pageOrigin:string;credential:string;fetchImpl?:typeof fetch;canRequest?:()=>boolean;
 }){
  const endpoint=ledgerEndpoint(edition,pageOrigin);
  if(typeof credential!=='string'||!TOKEN.test(credential))throw Error('Ledger enrollment required.');
  async function request(body:string){
+  if(!canRequest())throw Error('Finance session paused; keep pending changes.');
   if(size(body)>MAX_REQUEST)throw Error('Review batch size before synchronization.');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
   try{
-   const response=await fetchImpl(endpoint,{method:'POST',mode:'cors',credentials:edition==='finance'?'same-origin':'omit',
+   let response:Response;
+   try{response=await fetchImpl(endpoint,{method:'POST',mode:'cors',credentials:edition==='finance'?'same-origin':'omit',
     redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal,
-    headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body});
+    headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body});}
+   catch(error){if(error instanceof TypeError||controller.signal.aborted)throw new FinanceTemporaryTransportError();throw error;}
+   if(!canRequest()){await response.body?.cancel();throw Error('Finance session paused; keep pending changes.');}
+   if([429,502,503,504].includes(response.status)){await response.body?.cancel();throw new FinanceTemporaryTransportError();}
    if(response.redirected)throw Error('Unexpected finance response.');
    if(response.status===401||response.status===403){await response.body?.cancel();throw Error('Ledger authorization required.');}
    if(response.status!==200&&response.status!==409){await response.body?.cancel();throw Error('Ledger unavailable; keep pending changes.');}
