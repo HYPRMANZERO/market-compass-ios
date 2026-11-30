@@ -163,3 +163,58 @@ test('clean cycle receives new remote revision through existing save coordinator
  assert.deepEqual(await run({session:f.session,client:{...f.client,send:async()=>assert.fail('no send')},isOnline:()=>true}),{status:'refreshed',sent:0,revision:2});
  assert.deepEqual(f.saved().expenseEntries,snapshot.rows);assert.equal(f.saved().financeOutbox.changes.length,0);
 });
+
+import {createFinanceSyncScheduler} from '../artifacts/market-compass/src/lib/financeSyncScheduler.ts';
+import {FinanceTemporaryTransportError,createFinanceSyncClient,PERSONAL_SYNC_ORIGIN} from '../artifacts/market-compass/src/lib/financeSyncClient.ts';
+const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve()};
+function schedulerFixture(run){
+ let visible=true,seq=0;const timers=new Map(),states=[],calls=[];
+ const scheduler=createFinanceSyncScheduler({eligible:()=>visible,run:async active=>{calls.push(active);return run?run(active):{status:'unchanged',sent:0,revision:1};},onState:s=>states.push(s),
+ schedule:(fn,ms)=>{timers.set(++seq,{fn,ms});return seq},cancel:id=>timers.delete(id)});
+ const fire=async(ms)=>{assert.equal(timers.size,1);const [id,t]=[...timers][0];assert.equal(t.ms,ms);timers.delete(id);t.fn();await flush()};
+ return {scheduler,timers,states,calls,fire,visibility:v=>{visible=v;scheduler.notify()}};
+}
+test('foreground scheduler starts explicitly, polls at low frequency and pauses when hidden',async()=>{
+ const f=schedulerFixture();assert.equal(f.timers.size,0);
+ f.scheduler.start();await f.fire(0);assert.equal(f.calls.length,1);
+ await f.fire(60000);assert.equal(f.calls.length,2);
+ f.visibility(false);assert.equal(f.timers.size,0);assert.equal(f.scheduler.getState(),'paused');
+ f.visibility(true);await f.fire(5000);assert.equal(f.calls.length,3);
+ f.scheduler.stop();assert.equal(f.timers.size,0);assert.equal(f.scheduler.getState(),'stopped');
+});
+test('scheduler retries only typed temporary errors with capped exponential delay then requires review',async()=>{
+ const f=schedulerFixture(async()=>{throw new FinanceTemporaryTransportError()});
+ f.scheduler.start();await f.fire(0);await f.fire(15000);await f.fire(30000);await f.fire(60000);
+ assert.equal(f.scheduler.getState(),'review');assert.equal(f.timers.size,0);
+ f.visibility(false);f.visibility(true);assert.equal(f.timers.size,0);
+ f.scheduler.retry();await f.fire(0);assert.equal(f.scheduler.getState(),'retrying');
+});
+test('scheduler blocks reconciliation or authorization immediately without retry',async()=>{
+ const f=schedulerFixture(async()=>{throw Error('Finance reconciliation required')});
+ f.scheduler.start();await f.fire(0);assert.equal(f.scheduler.getState(),'review');assert.equal(f.timers.size,0);
+});
+test('pending batches schedule short delay without overlapping; lock invalidates in-flight permission',async()=>{
+ let release;const pending=new Promise(resolve=>{release=resolve});
+ const f=schedulerFixture(async active=>{await pending;assert.equal(active(),false);return {status:'pending',sent:1,revision:1}});
+ f.scheduler.start();await f.fire(0);
+ f.scheduler.notify();assert.equal(f.calls.length,1);assert.equal(f.timers.size,0);
+ f.scheduler.stop();release();await flush();assert.equal(f.timers.size,0);
+ const g=schedulerFixture(async()=>({status:'pending',sent:3,revision:3}));
+ g.scheduler.start();await g.fire(0);await g.fire(5000);assert.equal(g.calls.length,2);
+});
+test('transport blocks inactive requests and marks only temporary transport responses retryable',async()=>{
+ const options={edition:'personal',pageOrigin:PERSONAL_SYNC_ORIGIN,credential:'A'.repeat(64)};
+ let calls=0;
+ const closed=createFinanceSyncClient({...options,canRequest:()=>false,fetchImpl:async()=>{calls++;assert.fail('no request')}});
+ await assert.rejects(closed.status());assert.equal(calls,0);
+ for(const status of [429,502,503,504]){
+  const c=createFinanceSyncClient({...options,fetchImpl:async()=>new Response('',{status})});
+  await assert.rejects(c.status(),FinanceTemporaryTransportError);
+ }
+ for(const status of [401,403,400,500]){
+  const c=createFinanceSyncClient({...options,fetchImpl:async()=>new Response('',{status})});
+  await assert.rejects(c.status(),e=>!(e instanceof FinanceTemporaryTransportError));
+ }
+ const offline=createFinanceSyncClient({...options,fetchImpl:async()=>{throw new TypeError('network')}});
+ await assert.rejects(offline.status(),FinanceTemporaryTransportError);
+});
