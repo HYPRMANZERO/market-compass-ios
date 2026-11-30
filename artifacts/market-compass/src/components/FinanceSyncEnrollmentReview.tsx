@@ -2,15 +2,17 @@ import {useEffect,useRef,useState} from 'react';
 import {currentAssistantEdition} from '@/lib/assistantEdition';
 import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
 import {enrollmentComparison,type SyncWorkspace} from '@/lib/financeSyncState';
+import {previewFinanceReconciliation} from '@/lib/financeReconciliationPreview';
 
 type Comparison=ReturnType<typeof enrollmentComparison>;
+type Reconciliation=ReturnType<typeof previewFinanceReconciliation>;
 export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:{workspace:SyncWorkspace;
  onEnroll:(remote:FinanceSnapshot)=>Promise<void>;
  onSend:(send:(op:PreparedFinanceMutation)=>Promise<SyncReceipt>)=>Promise<{status:'idle'|'acknowledged';revision:number}>;
 }){
  const [credential,setCredential]=useState('');
  const [busy,setBusy]=useState(false);
- const [report,setReport]=useState<{comparison:Comparison;revision:number;remote:FinanceSnapshot}|null>(null);
+ const [report,setReport]=useState<{comparison:Comparison;reconciliation:Reconciliation;revision:number;remote:FinanceSnapshot}|null>(null);
  const [message,setMessage]=useState('');
  const [actionBusy,setActionBusy]=useState(false);
  const [actionMessage,setActionMessage]=useState('');
@@ -42,14 +44,14 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
      current.financeOutbox!==snapshot.financeOutbox||current.currency!==snapshot.currency){
     setMessage('Local records changed during comparison. Compare again.');return;
    }
-   setReport({comparison:enrollmentComparison(snapshot,remote),revision:remote.revision,remote});
+   setReport({comparison:enrollmentComparison(snapshot,remote),reconciliation:previewFinanceReconciliation(snapshot,remote),revision:remote.revision,remote});
    setMessage('Read-only comparison complete. No records uploaded or changed.');
   }catch{
    if(requestId.current===id)setMessage('Comparison unavailable. Check the approved private connection and ledger credential. Existing local records are unchanged.');
   }finally{if(requestId.current===id)setBusy(false);}
  }
  async function enroll(){
-  if(!supported||busy||actionBusy||!report||report.comparison.requiresReview||workspace.financeSync)return;
+  if(!supported||busy||actionBusy||!report||report.comparison.requiresReview||report.reconciliation.requiresResolution||workspace.financeSync)return;
   setActionBusy(true);setActionMessage('');
   try{await onEnroll(report.remote);if(mounted.current)setActionMessage('Matching baseline enrolled and saved in the encrypted workspace.');}
   catch{if(mounted.current)setActionMessage('Enrollment not confirmed. Check save status and compare again.');}
@@ -91,8 +93,19 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
     </div>)}
    </div>
    <p className="mt-2">Pending local batches: {report.comparison.pending}</p>
-   <p className="mt-2 font-semibold">{report.comparison.requiresReview?'Reconciliation required before enrollment. No automatic merge.':'Matching baseline. Review and explicitly enroll before sending.'}</p>
-   {!workspace.financeSync&&!report.comparison.requiresReview&&<button type="button" disabled={busy||actionBusy} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
+   <div className="mt-2 rounded-lg border border-border p-2" aria-label="Initial reconciliation preview">
+    <p className="font-semibold">Duplicate and debt-link review</p>
+    <p>Possible duplicate transaction groups: {report.reconciliation.transactions.possibleDuplicateGroups}</p>
+    <p>Possible duplicate debt account groups: {report.reconciliation.accounts.possibleDuplicateGroups}</p>
+    <p>Unresolved debt-account links: {report.reconciliation.orphanCount}</p>
+    <p>Unambiguous transaction candidates (device / HYPRBOX): {report.reconciliation.transactions.localCandidates} / {report.reconciliation.transactions.remoteCandidates}</p>
+    <p>Unambiguous debt-account candidates (device / HYPRBOX): {report.reconciliation.accounts.localCandidates} / {report.reconciliation.accounts.remoteCandidates}</p>
+    {report.reconciliation.unsupportedCurrency&&<p>Currency reconciliation required.</p>}
+    {report.reconciliation.journalNeedsReview&&<p>Offline journal requires review.</p>}
+    <p className="mt-1 text-muted-foreground">Possible duplicates are not confirmed matches. Candidates are preview only; no records are merged, uploaded or deleted.</p>
+   </div>
+   <p className="mt-2 font-semibold">{(report.comparison.requiresReview||report.reconciliation.requiresResolution)?'Reconciliation required before enrollment. No automatic merge.':'Matching baseline. Review and explicitly enroll before sending.'}</p>
+   {!workspace.financeSync&&!report.comparison.requiresReview&&!report.reconciliation.requiresResolution&&<button type="button" disabled={busy||actionBusy} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
   </div>}
  </details>;
 }
