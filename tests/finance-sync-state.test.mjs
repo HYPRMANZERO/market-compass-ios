@@ -124,3 +124,46 @@ test('signed handoff rejects expiry, future issue, excessive lifetime and sessio
  let now=options.clock();
  await assert.rejects(checkSignedEnrollmentBinding({...options,clock:()=>now,read:async()=>{const record=await options.read();now=payload.expiresAt;return record;}}));
 });
+
+import {commitReviewedMatchingEnrollment} from '../artifacts/market-compass/src/lib/financeEnrollmentAtomic.ts';
+async function atomicFixture(){
+ const {options,payload,envelopeFor}=await signedBindingFixture();
+ let record=await options.read(),recovery=null,commits=0;
+ const status={authorityId:id,revision:0,rowCount:1,accountCount:1};
+ const client={status:async()=>({...status}),pull:async()=>options.snapshot};
+ const storage={read:async()=>record,commit:async(expected,next,active)=>{
+  if(!active()||JSON.stringify(record)!==JSON.stringify(expected)||recovery)return false;
+  recovery=record;record=next;commits++;return true;
+ }};
+ return {options:{...options,approved:true,client,storage},payload,envelopeFor,status,storage,read:()=>record,recovery:()=>recovery,commits:()=>commits,replace:x=>{record=x}};
+}
+test('atomic matching enrollment retires approved journal, preserves personal fields and encrypted recovery',async()=>{
+ const f=await atomicFixture(),old=f.read(),plain=await decryptWorkspace(old,f.options.password);
+ assert.deepEqual(await commitReviewedMatchingEnrollment(f.options),{status:'enrolled',revision:0,retired:1});
+ const next=await decryptWorkspace(f.read(),f.options.password);
+ assert.deepEqual(next,{...plain,financeOutbox:emptyFinanceOutbox(),financeSync:{version:1,authorityId:id,revision:0,prepared:null}});
+ assert.deepEqual(f.recovery(),old);assert.equal(f.commits(),1);
+ await assert.rejects(commitReviewedMatchingEnrollment(f.options));
+ assert.equal(f.commits(),1);
+});
+test('atomic enrollment refuses missing approval, failed commit and changed authority',async()=>{
+ const f=await atomicFixture(),old=f.read();
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,approved:false}));
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,storage:{...f.storage,commit:async()=>false}}));
+ let calls=0;
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,client:{...f.options.client,status:async()=>({...f.status,revision:++calls===1?0:1})}}));
+ assert.deepEqual(f.read(),old);assert.equal(f.recovery(),null);assert.equal(f.commits(),0);
+});
+test('atomic enrollment rejects a signed but nonmatching baseline, concurrent edits and expiry',async()=>{
+ const f=await atomicFixture(),old=f.read(),snapshot={...f.options.snapshot,rows:[{...row,amount:99}]};
+ const baselineDigest=await enrollmentBaselineDigest(snapshot);
+ const envelope=f.envelopeFor({...f.payload,evidence:{...f.payload.evidence,baselineDigest}});
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,envelope,client:{...f.options.client,pull:async()=>snapshot}}));
+ const changed=await encryptWorkspace({...await decryptWorkspace(old,f.options.password),personalTasks:[]},f.options.password);
+ let calls=0;
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,client:{...f.options.client,status:async()=>{if(++calls===2)f.replace(changed);return f.status;}}}));
+ assert.deepEqual(f.read(),changed);assert.equal(f.commits(),0);
+ f.replace(old);let now=f.options.clock();
+ await assert.rejects(commitReviewedMatchingEnrollment({...f.options,clock:()=>now,client:{...f.options.client,status:async()=>{now=f.payload.expiresAt;return f.status;}}}));
+ assert.deepEqual(f.read(),old);assert.equal(f.recovery(),null);
+});
