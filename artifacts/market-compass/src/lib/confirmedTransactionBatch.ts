@@ -4,6 +4,7 @@ import type {TransactionIntake} from './transactionEntryPreview.ts';
 export type TransactionReviewRow={
  id:string;date:string;kind:ExpenseKind|'';category:ExpenseCategory;
  description:string;amount:string;paidVia:string;accountLabel:string;
+ debtAccountId?:string;remainingBalance?:string;expectedBalance?:string;
 };
 export function makeTransactionReviewRows(intake:TransactionIntake,region:string,id:()=>string):TransactionReviewRow[]{
  return intake.entries.map(entry=>{
@@ -28,7 +29,9 @@ export function prepareConfirmedRows(rows:TransactionReviewRow[],currency:string
   const entry:ExpenseEntry={id:row.id,date:row.date,recordedAt,kind:row.kind,
     category:row.category,description:row.description.trim(),paidVia:row.paidVia.trim(),
     amount:parseMoneyAmount(row.amount),currency,
-    ...(row.accountLabel.trim()?{accountLabel:row.accountLabel.trim()}:{})};
+    ...(row.accountLabel.trim()?{accountLabel:row.accountLabel.trim()}:{}),
+    ...(row.kind==='debt-payment'&&row.debtAccountId?{debtAccountId:row.debtAccountId,
+      remainingBalance:row.remainingBalance?.trim()?parseMoneyAmount(row.remainingBalance,{zeroAllowed:true}):null}:{})};
   return validateExpenseEntry(entry);
  });
 }
