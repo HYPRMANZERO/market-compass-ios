@@ -5,6 +5,10 @@ import AssistantMessageText from '@/components/AssistantMessageText';
 import {isPersonalOnlyAction,type CompassActionId} from '@/lib/compassActionMenu';
 import { ArrowRight, Plus, BrainCircuit, CircleHelp, LockKeyhole, Mic, MicOff, RefreshCw, Send, ShieldCheck, Speaker, VolumeX, WifiOff, X } from 'lucide-react';
 import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compassCommands';
+import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
+import type {ExpenseEntry} from '@/lib/monthlyExpenses';
+import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
+import TransactionEntryReview from '@/components/TransactionEntryReview';
 import {interpretJarvisPersonalCommand,stripCompassWakeWord} from '@/lib/jarvisPersonalCommands';
 import { privateTailnetOrigin } from '@/lib/privateTailnetUrl';
 import {
@@ -79,6 +83,11 @@ type LunoStatus = {
 type ConnectionStatus = 'not-configured' | 'paused' | 'checking' | 'connected' | 'offline';
 type Props = {
   context: CompassCommandContext;
+  recordingEntries:ExpenseEntry[];
+  recordingAccounts:BalanceAccount[];
+  recordingRegion:string;
+  recordingCurrency:string;
+  onRecordEntries:(entries:ExpenseEntry[],balances:DebtBalanceProposal[])=>void;
   onNavigate: (path: string) => void;
   onImportDocuments?: () => void;
   settings: DesktopAiSettings;
@@ -102,7 +111,7 @@ const voiceAvailable = () => typeof window !== 'undefined' && 'speechSynthesis' 
 const explainError = (error: unknown) => error instanceof Error ? error.message : 'The private desktop is unreachable.';
 
 export default function VoiceAssistant({
-  context,onNavigate,onImportDocuments,settings,onSettingsChange,
+  context,recordingEntries,recordingAccounts,recordingRegion,recordingCurrency,onRecordEntries,onNavigate,onImportDocuments,settings,onSettingsChange,
   queuedReadOnlyQuestions,onQueueReadOnlyQuestion,onRemoveQueuedReadOnlyQuestion,auxiliaryPanel
 }: Props) {
   // Only an intent marker travels in the route; all figures remain in the
@@ -115,6 +124,7 @@ export default function VoiceAssistant({
       ? 'Welcome back to Compass Financial Advisor. Ask about your accounts, spending, debt, financial documents, markets and plans. My tools are read-only.'
       : 'Welcome back to Compass Personal, your personal and financial assistant. Ask about daily plans, writing, research, budgeting or markets. Private actions require permission.'
   }]);
+  const [recordingReview,setRecordingReview]=useState<{id:number;intake:TransactionIntake}|null>(null);
   const [query, setQuery] = useState(cashflowReview?CASHFLOW_REVIEW_QUESTION:'');
   const [recognitionSupported] = useState(micAvailable);
   const [speakingSupported] = useState(voiceAvailable);
@@ -766,10 +776,19 @@ export default function VoiceAssistant({
   function submit(raw: string) {
     const question = raw.trim();
     if (!question || question.length > 500 || busy) return;
+    const intake=parseTransactionEntry(stripCompassWakeWord(question));
+    if(intake&&recordingReview&&!window.confirm('Replace the current transaction review? Existing ledger entries will not be removed.'))return;
     const id = ++messageSerial.current;
     setQuery(''); setStatus('');
     add('owner', question);
     setLastAgent(null);
+    // Explicit ledger intake has priority over Personal shortcuts, retrieval,
+    // the desktop model, and offline question queuing in both editions.
+    if(intake){
+      setRecordingReview({id,intake});
+      const reply='Review the new income and expense entries below. Record reviewed entries to add them to this device ledger. No historical statement lookup or model request was made.';
+      add('local',reply);speak(reply);return;
+    }
     // Exact, explicit device requests are local routing choices, not arbitrary
     // commands sent to a model or unauthenticated network scanners.
     const deviceCommand=!financeEdition&&publicPagesEdition?
@@ -1034,6 +1053,9 @@ export default function VoiceAssistant({
             </div>
           </section>}
 
+        {recordingReview&&<TransactionEntryReview key={recordingReview.id} intake={recordingReview.intake}
+          currency={recordingCurrency} region={recordingRegion} existing={recordingEntries} accounts={recordingAccounts} onCommit={onRecordEntries}
+          onCancel={()=>setRecordingReview(null)}/>}
         {busy && <div className="rounded-[16px] bg-muted/75 px-4 py-3 text-[12px]">{agentMode ? 'Checking approved read-only agent tools…' : 'Waiting for Compass…'}</div>}
         <div aria-hidden="true"/>
       </div>
@@ -1062,7 +1084,7 @@ export default function VoiceAssistant({
                 {settings.speakReplies?<Speaker size={17}/>:<VolumeX size={17}/>} {settings.speakReplies?'Voice on':'Voice off'}
               </button>
               <button type="button" className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border px-2 text-[12px] font-semibold"
-                onClick={()=>{setMessages([]);setLastAgent(null);setStatus('Conversation cleared from page memory.');setOptionsOpen(false);}}>
+                onClick={()=>{setMessages([]);setRecordingReview(null);setLastAgent(null);setStatus('Conversation cleared from page memory.');setOptionsOpen(false);}}>
                 <X size={16}/> Clear chat
               </button>
             </div>

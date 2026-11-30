@@ -1668,3 +1668,13 @@ html:has(.mc-vault-entry) .mc-vault-entry {
     -webkit-transform: none;
   }
 }
+
+/* Standalone WebKit: do not promote the resting AI dock to a separate
+   transformed layer. Keep its fixed anchor in the same viewport as the
+   other routes. Header geometry and keyboard-open handling stay unchanged. */
+@media (display-mode: standalone) and (max-width: 1023px) {
+  html.mc-assistant-route:not(.mc-chat-keyboard-open) .mc-mobile-tabbar {
+    transform: none !important;
+    -webkit-transform: none !important;
+  }
+}

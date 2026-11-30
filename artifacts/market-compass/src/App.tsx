@@ -1,4 +1,4 @@
-import { type ChangeEvent, type Dispatch, type FormEvent, type ReactNode, type SetStateAction, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type Dispatch, type FormEvent, type ReactNode, type SetStateAction, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IonApp, IonHeader, IonToolbar, IonFooter, IonCard, IonCardHeader, IonCardTitle, IonCardContent, IonSegment, IonSegmentButton, IonLabel } from '@ionic/react';
@@ -13,6 +13,10 @@ import { currentAssistantEdition } from '@/lib/assistantEdition';
 import SavedCategoryReview from '@/components/SavedCategoryReview';
 import {applySavedCategoryChanges,allowedSavedCategory} from '@/lib/savedCategoryReview';
 import {expenseCategoryNeedsSorting} from '@/lib/monthlyExpenses';
+import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
+import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
+import {applyConfirmedDebtBalances} from '@/lib/debtBalanceReview';
+import DebtRepaymentProgress from '@/components/DebtRepaymentProgress';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
 import OwnerBudgetDraftEditor from '@/components/OwnerBudgetDraftEditor';
 
@@ -78,11 +82,11 @@ type DraftStatus = 'pending' | 'approved' | 'rejected';
 type Draft = { id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limitPrice: number; rationale: string; status: DraftStatus; createdAt: string };
 type DebtAccount = { id: string; name: string; balance: string; apr: string; minimumPayment: string };
 type QueuedCommand = AssistantCommand & { id: string; status: 'pending'; createdAt: string; originalText: string };
-type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
+type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
 // The owner is in South Africa. Locale tags like en-US are not evidence of physical region.
 // All new installations start in ZAR; the user can change country and currency explicitly.
 const initialRegion = 'ZA';
-const defaultData: WorkspaceData = { desktopAi: DEFAULT_DESKTOP_AI, personalTasks: [], ownerBudgetDraft: null, localFinanceDocuments: [], offlineAgentQuestions: [], expenseEntries: [], expenseSettings: DEFAULT_EXPENSE_SETTINGS, drafts: [], accounts: [], monthlyExtra: '', emergencyReserve: '', currency: regionDefaultCurrency(initialRegion), region: initialRegion, currencyReviewRequired: false, financialBaseline: null, privateBudget: emptyPrivateBudget, merchantRequests: [], fxRates: {}, marketCache: null, solanaSeries: null, marketRange: null, analysisCache: null, queue: [] };
+const defaultData: WorkspaceData = { desktopAi: DEFAULT_DESKTOP_AI, personalTasks: [], ownerBudgetDraft: null, localFinanceDocuments: [], offlineAgentQuestions: [], expenseEntries: [], financeOutbox:emptyFinanceOutbox(), expenseSettings: DEFAULT_EXPENSE_SETTINGS, drafts: [], accounts: [], monthlyExtra: '', emergencyReserve: '', currency: regionDefaultCurrency(initialRegion), region: initialRegion, currencyReviewRequired: false, financialBaseline: null, privateBudget: emptyPrivateBudget, merchantRequests: [], fxRates: {}, marketCache: null, solanaSeries: null, marketRange: null, analysisCache: null, queue: [] };
 
 function readLegacyWorkspace(): WorkspaceData {
   try {
@@ -93,7 +97,14 @@ function readLegacyWorkspace(): WorkspaceData {
   } catch { return defaultData; }
 }
 function useWorkspaceVault() {
-  const [data, setData] = useState<WorkspaceData>(defaultData);
+  const [data, setRestoredData] = useState<WorkspaceData>(defaultData);
+  // UI changes and their journal evidence enter the same encrypted workspace
+  // update. Unlock/import/lock bypass this wrapper: restoration is not a new
+  // financial transaction. No network request is triggered here.
+  const setData:Dispatch<SetStateAction<WorkspaceData>>=useCallback(update=>{
+    const id=crypto.randomUUID(),createdAt=new Date().toISOString();
+    setRestoredData(old=>captureFinanceChange(old,typeof update==='function'?update(old):update,id,createdAt));
+  },[]);
   const [password, setPassword] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [hasVault, setHasVault] = useState(false);
@@ -127,7 +138,7 @@ function useWorkspaceVault() {
       if (!stored) throw new Error('There is no encrypted vault yet. Create one below.');
       const restored = await decryptWorkspace<WorkspaceData>(stored, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Vault contains an invalid workspace.');
-      setEnabled(false); setData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
+      setEnabled(false); setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
       setSavedAt(stored.updatedAt); setLastRecord(stored); setGeneration((n) => n + 1);
       // The saved vault is authoritative. Never restore old plaintext over it.
       localStorage.removeItem(STORE_KEY);
@@ -142,12 +153,12 @@ function useWorkspaceVault() {
       const initial = readLegacyWorkspace();
       const record = await encryptWorkspace(initial, entered);
       await writeVault(record);
-      setEnabled(false); setData(initial); setPassword(entered); setHasVault(true);
+      setEnabled(false); setRestoredData(initial); setPassword(entered); setHasVault(true);
       setSavedAt(record.updatedAt); setLastRecord(record); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const lock = () => { setEnabled(false); setPassword(null); setData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
+  const lock = () => { setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
   // Debounced, serialized saves. The active generation is invalidated on lock/unlock.
   useEffect(() => {
     if (!enabled || !password) return;
@@ -241,7 +252,7 @@ function useWorkspaceVault() {
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Backup is not a Market Compass workspace.');
       setEnabled(false);
       await writeVault(incoming);
-      setData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
+      setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
       setSavedAt(incoming.updatedAt); setLastRecord(incoming); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -658,6 +669,7 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
         /></Suspense>}
       </div>
     </details>
+    <DebtRepaymentProgress entries={entries} accounts={data.accounts} currency={data.currency}/>
     <FinancialPulseMini entries={entries} currency={data.currency}/>
       <div className="mb-5 hidden lg:block"><FinancialPulse entries={entries} documents={docs}
       currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/></div>
@@ -1387,7 +1399,13 @@ function Assistant({ data, setData, onImportDocuments }: {
     })(),
   };
   return <>
-    <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Preparing Compass AI?</p>}><VoiceAssistant context={context} onNavigate={navigate} onImportDocuments={onImportDocuments} settings={data.desktopAi ?? DEFAULT_DESKTOP_AI}
+    <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Preparing Compass AI?</p>}><VoiceAssistant context={context} recordingEntries={data.expenseEntries??[]} recordingAccounts={data.accounts} recordingRegion={selectedRegion(data.region)}
+      recordingCurrency={data.currencyReviewRequired?'':data.currency} onRecordEntries={(entries,balances)=>setData(old=>{
+        if(old.currencyReviewRequired||old.currency!=='ZAR')return old;
+        const next=appendConfirmedRows(old.expenseEntries??[],entries);
+        const accounts=applyConfirmedDebtBalances(old.accounts,entries,balances);
+        return next.added&&accounts?{...old,accounts,expenseEntries:next.entries}:old;
+      })} onNavigate={navigate} onImportDocuments={onImportDocuments} settings={data.desktopAi ?? DEFAULT_DESKTOP_AI}
       onSettingsChange={next => setData(old => ({ ...old, desktopAi: next }))}
       queuedReadOnlyQuestions={Array.isArray(data.offlineAgentQuestions)?data.offlineAgentQuestions:[]}
       onQueueReadOnlyQuestion={question=>{
@@ -1438,6 +1456,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   const [dailyOpen, setDailyOpen] = useState(false);
   const settings = vault.backupSettings;
   const data = vault.data;
+  const syncStatus=outboxStatus(data.financeOutbox);
   const financialAmountsPresent = data.accounts.length > 0 ||
     Boolean(data.ownerBudgetDraft) ||
     data.monthlyExtra.trim() !== '' || data.emergencyReserve.trim() !== '' ||
@@ -1460,6 +1479,11 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     </summary>
     <div className="space-y-3 border-t border-border px-4 pb-4 pt-3">
       <p className="text-[12px] leading-5 text-muted-foreground">Your debt details and market history stay in this device's encrypted vault. Installing Market Compass on a second device does not automatically sync it. Back up your vault to move it safely.</p>
+      <div className="rounded-xl border border-border bg-muted/40 p-3" aria-label="Private synchronization status">
+        <p className="text-[12px] font-bold">Private synchronization · Not connected</p>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} local change batch(es) awaiting future synchronization. {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} No records have been sent to HYPRBOX by this queue.</p>
+        {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
+      </div>
       <div className="rounded-xl border border-border bg-muted/40 p-3">
         <div className="flex items-center justify-between"><span className="text-[12px] font-bold">Local currency &amp; region</span><span className="rounded-full bg-background px-2.5 py-1 text-[11px] font-bold">{data.currency}</span></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">

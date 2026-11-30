@@ -670,7 +670,7 @@ async function main(){
     });
     assert.equal(chatOnly.route,true,'assistant-only document lock is installed');
     assert.equal(chatOnly.rootOverflow,'hidden','assistant viewport cannot root-scroll');
-    assert.equal(chatOnly.bodyPosition,'fixed','assistant page must remain stationary');
+    assert.equal(chatOnly.bodyPosition,'relative','resting AI must use the shared mobile viewport coordinate system');
     assert.equal(chatOnly.bodyOverflow,'hidden','assistant has no second scroll layer');
     assert.equal(chatOnly.chatOverflow,'auto','only AI messages scroll by default');
     assert.ok(Math.abs(chatOnly.before-chatOnly.after)<=1,'AI document cannot pan while keyboard is closed: '+JSON.stringify(chatOnly));
@@ -957,12 +957,21 @@ async function main(){
     await waitFor(()=>tab.invoke(function(){
       return !!document.querySelector('[aria-label="Cash-flow review from Spend"]');
     }),'cash-flow review appears in conversation');
-    const handoff=await tab.invoke(function(){
+    const handoff=await tab.invoke(async function(){
       const panel=document.querySelector('[aria-label="Cash-flow review from Spend"]');
       const editor=document.querySelector('textarea[aria-describedby="mc-composer-hint"]');
+      const root=document.documentElement;
+      const before=window.scrollY;
+      window.scrollTo(0,99999);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const rootLocked=root.classList.contains('mc-assistant-route') &&
+        getComputedStyle(root).overflowY==='hidden' &&
+        getComputedStyle(document.body).overflowY==='hidden' &&
+        getComputedStyle(document.querySelector('.mc-chat-log')).overflowY==='auto' &&
+        Math.abs(window.scrollY-before)<=1;
       return {
         query:editor?.value||'',path:location.pathname,search:location.search,
-        text:panel?.textContent||'',rootLocked:getComputedStyle(document.body).position==='fixed',
+        text:panel?.textContent||'',rootLocked,
         links:[...document.querySelectorAll('a[href]')].filter(a=>a.getAttribute('href')?.includes('10400')).length
       };
     });
@@ -1154,6 +1163,54 @@ async function main(){
     assert.deepEqual(verified.after,verified.before,
       'restoring on an independent origin must preserve the full decrypted workspace');
     console.log('PASS: rejected wrong password and restored identical decrypted workspace on isolated origin');
+    // Test actual ledger recording in both editions on the independent
+    // synthetic restored origin. No real owner data or live private AI.
+    await tab.invoke(function(){
+      const link=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')]
+        .find(a=>a.getAttribute('href')?.endsWith('/assistant'));
+      if(!link)throw Error('AI tab missing');
+      link.click();
+    });
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('.mc-composer-input')),'transaction recording composer');
+    const recordPrompt='Record this: This month (26 nov 2026):\nSalary - 123.45\nGym - 6.78';
+    async function sendRecording(){
+      await tab.invoke(function(prompt){
+        const field=document.querySelector('.mc-composer-input');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,prompt);
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      },recordPrompt);
+      await waitFor(()=>tab.invoke(()=>!!document.querySelector('button[aria-label="Send question"]:not([disabled])')),'recording submit enabled');
+      await tab.invoke(()=>document.querySelector('button[aria-label="Send question"]').click());
+      await waitFor(()=>tab.invoke(()=>document.querySelectorAll('[aria-label="Review transaction batch"] fieldset').length===2),'two editable review rows');
+      const locked=await tab.invoke(()=>[...document.querySelectorAll('[aria-label="Review transaction batch"] button')].find(b=>b.textContent.includes('Record reviewed entries'))?.disabled);
+      assert.equal(locked,true,'approval is required');
+      await tab.invoke(()=>document.querySelector('[aria-label="Review transaction batch"] input[type="checkbox"]').click());
+      await click(tab,'Record reviewed entries');
+    }
+    await sendRecording();
+    await expectText(tab,'Added 2 entries to this device','confirmed ledger append');
+    await waitFor(async()=>{
+      const record=await storedRecord(tab);
+      if(!record)return false;
+      const count=await tab.invoke(async function(record,pass){
+        const bytes=value=>Uint8Array.from(atob(value),ch=>ch.charCodeAt(0));
+        const secret=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+        const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(record.salt),iterations:record.iterations,hash:'SHA-256'},secret,{name:'AES-GCM',length:256},false,['decrypt']);
+        const packed=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(record.iv)},key,bytes(record.ciphertext));
+        const payload=record.compression==='gzip'?await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():packed;
+        const data=JSON.parse(new TextDecoder().decode(payload));
+        const recorded=data.expenseEntries.filter(e=>e.date==='2026-11-26'&&((e.description==='Salary'&&e.amount===123.45&&e.kind==='income')||(e.description==='Gym'&&e.amount===6.78&&e.kind==='expense')));
+        const journal=data.financeOutbox;
+        if(recorded.length!==2||journal?.version!==1||journal.needsReconciliation)return 0;
+        const matching=journal.changes.filter(batch=>recorded.every(entry=>batch.ledger.some(change=>change.id===entry.id&&change.before===null&&JSON.stringify(change.after)===JSON.stringify(entry))));
+        return matching.length===1?recorded.length:0;
+      },record,pass);
+      return count===2;
+    },'confirmed rows and exactly one matching offline batch durably present in encrypted IndexedDB',12000);
+    await click(tab,'Close review');
+    await sendRecording();
+    await expectText(tab,'Possible duplicate or repeated transaction','repeat batch blocked');
+    console.log('PASS: chat review commits two synthetic ledger rows to encrypted storage and blocks replay');
     console.log('BROWSER RELEASE GATE PASS (synthetic data, Chromium; not iPhone Safari)');
   }finally{
     tab?.close();
