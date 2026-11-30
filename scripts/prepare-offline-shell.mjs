@@ -32,6 +32,7 @@ const assets = publicFiles.filter(f => /assets\/.+\.(?:js|css)$/.test(relative(r
 if (!assets.some(f => f.endsWith('.js')) || !assets.some(f => f.endsWith('.css'))) throw Error('Build is missing the compiled JavaScript or CSS.');
 const sorted = publicFiles.map(p => './' + relative(root, p).split(sep).join('/')).sort();
 const digest=createHash('sha256');
+digest.update(await readFile(sw));
 for(const file of sorted){digest.update(file+'\0');digest.update(await readFile(join(root,file)));digest.update('\0');}
 const id=digest.digest('hex').slice(0,16);
 const index=join(root,'index.html');
