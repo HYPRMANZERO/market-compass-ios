@@ -152,6 +152,41 @@ export async function writeVault(record: EncryptedRecord): Promise<void> {
     tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
   }); } finally { db.close(); }
 }
+/** Compare the complete encrypted record, not a timestamp which may collide.
+ * Do not authenticate or decrypt inside an IndexedDB transaction. */
+export function sameVaultRecord(left:EncryptedRecord|null,right:EncryptedRecord|null):boolean{
+  if(left===null||right===null)return left===right;
+  return left.version===right.version&&left.kdf===right.kdf&&left.iterations===right.iterations&&
+    left.cipher===right.cipher&&left.compression===right.compression&&left.originalBytes===right.originalBytes&&
+    left.packedBytes===right.packedBytes&&left.salt===right.salt&&left.iv===right.iv&&
+    left.ciphertext===right.ciphertext&&left.updatedAt===right.updatedAt;
+}
+/** Atomic compare-and-swap; success means IndexedDB transaction completed.
+ * All writers must use this protocol before enabling an automatic sender. */
+export async function compareAndSwapVault(expected:EncryptedRecord|null,next:EncryptedRecord):Promise<boolean>{
+  if(expected!==null)validateRecord(expected);
+  validateRecord(next);
+  const db=await openDb();
+  try{return await new Promise<boolean>((resolve,reject)=>{
+    const tx=db.transaction(OBJECT_STORE,'readwrite');
+    const store=tx.objectStore(OBJECT_STORE);
+    let matched=false;
+    tx.oncomplete=()=>resolve(matched);
+    tx.onerror=()=>reject(tx.error??new Error('Encrypted vault transaction failed.'));
+    tx.onabort=()=>reject(tx.error??new Error('Encrypted vault transaction aborted.'));
+    const req=store.get(RECORD_KEY);
+    req.onsuccess=()=>{
+      const actual=(req.result as EncryptedRecord|undefined)??null;
+      try{
+        if(actual!==null)validateRecord(actual);
+        if(!sameVaultRecord(actual,expected))return;
+        store.put(next,RECORD_KEY);matched=true;
+      }catch{
+        tx.abort();
+      }
+    };
+  });}finally{db.close();}
+}
 export function downloadVault(record: EncryptedRecord): void {
   const blob = new Blob([JSON.stringify(record)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
