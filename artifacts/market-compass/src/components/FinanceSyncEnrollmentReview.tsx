@@ -6,7 +6,8 @@ import {previewFinanceReconciliation,financeConflictEvidence,previewFinanceSourc
 
 type Comparison=ReturnType<typeof enrollmentComparison>;
 type Reconciliation=ReturnType<typeof previewFinanceReconciliation>;
-export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:{workspace:SyncWorkspace;
+export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend,autoState,onStartAuto,onStopAuto,onRetryAuto}:{workspace:SyncWorkspace;
+ autoState:'stopped'|'paused'|'waiting'|'running'|'retrying'|'review';onStartAuto:(credential:string)=>void;onStopAuto:()=>void;onRetryAuto:()=>void;
  onEnroll:(remote:FinanceSnapshot)=>Promise<void>;
  onSend:(send:(op:PreparedFinanceMutation)=>Promise<SyncReceipt>)=>Promise<{status:'idle'|'acknowledged';revision:number}>;
 }){
@@ -22,12 +23,13 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
  const requestId=useRef(0);
  const latest=useRef(workspace);latest.current=workspace;
  const edition=currentAssistantEdition();
+ const autoEnabled=autoState!=='stopped';
  let supported=false;
  try{ledgerEndpoint(edition,window.location.origin);supported=true;}catch{/* Never send credentials from preview or unapproved origins. */}
  useEffect(()=>()=>{requestId.current++;},[]);
  useEffect(()=>{requestId.current++;setBusy(false);setReport(null);setChoices([]);setMessage('');},[workspace.expenseEntries,workspace.accounts,workspace.financeOutbox,workspace.currency]);
  async function compare(){
-  if(!supported||busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
+  if(!supported||busy||actionBusy||autoEnabled||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
   const snapshot=latest.current;
   const id=++requestId.current;
   const token=credential;
@@ -35,7 +37,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
   // Clear the field immediately; use only this invocation's memory.
   setCredential('');setBusy(true);setReport(null);setChoices([]);setMessage('');
   try{
-   const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token});
+   const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token,canRequest:()=>mounted.current&&requestId.current===id});
    const status=await client.status();
    if(requestId.current!==id)return;
    const remote=await client.pull(status);
@@ -52,17 +54,17 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
   }finally{if(requestId.current===id)setBusy(false);}
  }
  async function enroll(){
-  if(!supported||busy||actionBusy||!report||report.comparison.requiresReview||report.reconciliation.requiresResolution||workspace.financeSync)return;
+  if(!supported||busy||actionBusy||autoEnabled||!report||report.comparison.requiresReview||report.reconciliation.requiresResolution||workspace.financeSync)return;
   setActionBusy(true);setActionMessage('');
   try{await onEnroll(report.remote);if(mounted.current)setActionMessage('Matching baseline enrolled and saved in the encrypted workspace.');}
   catch{if(mounted.current)setActionMessage('Enrollment not confirmed. Check save status and compare again.');}
   finally{if(mounted.current)setActionBusy(false);}
  }
  async function send(){
-  if(!supported||busy||actionBusy||!workspace.financeSync||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
+  if(!supported||busy||actionBusy||autoEnabled||!workspace.financeSync||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
   const token=credential;setCredential('');setActionBusy(true);setActionMessage('');
   try{
-   const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token});
+   const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token,canRequest:()=>mounted.current});
    const result=await onSend(op=>client.send(op));
    if(mounted.current)setActionMessage(result.status==='idle'?'No pending batch to send. Remote updates have not been checked.':'One batch confirmed on HYPRBOX and acknowledgement saved locally. Revision '+result.revision+'.');
   }catch{if(mounted.current)setActionMessage('Synchronization not confirmed. Preserve pending changes; check the connection, save status and reconciliation requirements.');}
@@ -74,15 +76,24 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
   {!supported?<p role="note" className="mt-2 text-[11px] font-semibold">Comparison is available only from the approved installed editions.</p>:<>
    <label className="mt-3 block text-[12px] font-semibold">Dedicated ledger credential
     <input type="password" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={128}
-     value={credential} disabled={busy||actionBusy} onChange={e=>{setCredential(e.target.value);setReport(null);setMessage('');}} className="mt-1 block min-h-12 w-full rounded-xl border border-input bg-background px-3 text-[16px] font-normal"/>
+     value={credential} disabled={busy||actionBusy||autoEnabled} onChange={e=>{setCredential(e.target.value);setReport(null);setMessage('');}} className="mt-1 block min-h-12 w-full rounded-xl border border-input bg-background px-3 text-[16px] font-normal"/>
    </label>
    <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Use only the credential provisioned for this device. Never use a bank password or AI access key. It is not saved or sent to Compass AI.</p>
-   <button type="button" disabled={busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void compare()} className="mt-3 min-h-12 w-full rounded-xl bg-primary px-3 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">{busy?'Comparing private records…':'Compare records (read only)'}</button>
+   <button type="button" disabled={busy||actionBusy||autoEnabled||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void compare()} className="mt-3 min-h-12 w-full rounded-xl bg-primary px-3 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">{busy?'Comparing private records…':'Compare records (read only)'}</button>
   </>}
   {workspace.financeSync&&supported&&<div className="mt-3 rounded-xl border border-border p-3">
    <p className="text-[11px] font-semibold">Enrolled baseline · local revision {workspace.financeSync.revision}</p>
-   <button type="button" disabled={busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void send()} className="mt-2 min-h-12 w-full rounded-xl bg-primary px-3 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">{actionBusy?'Waiting for encrypted save…':'Send one saved batch'}</button>
-   <p className="mt-1 text-[11px] text-muted-foreground">Manual synchronization only. Remote changes are not automatically applied.</p>
+   <button type="button" disabled={busy||actionBusy||autoEnabled||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>void send()} className="mt-2 min-h-12 w-full rounded-xl bg-primary px-3 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">{actionBusy?'Waiting for encrypted save…':'Send one saved batch'}</button>
+   <p className="mt-1 text-[11px] text-muted-foreground">Automatic mode sends saved financial batches and receives approved ledger updates. It pauses when offline or hidden and stops when you lock the vault. The credential stays in memory for this session only.</p>
+   {!autoEnabled?<button type="button" disabled={busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential)} onClick={()=>{
+    const token=credential;setCredential('');setReport(null);setActionMessage('');
+    if(!window.confirm('Enable automatic financial synchronization for this unlocked session? Saved financial changes will be sent to HYPRBOX and matching remote updates received.'))return;
+    try{onStartAuto(token);}catch{setActionMessage('Automatic synchronization could not start. Review enrollment and connection.');}
+   }} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold disabled:opacity-40">Enable automatic synchronization</button>:<>
+    <p role="status" className="mt-2 text-[11px] font-semibold">Automatic synchronization: {autoState}</p>
+    {autoState==='review'&&<button type="button" onClick={onRetryAuto} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Retry after review</button>}
+    <button type="button" onClick={onStopAuto} className="mt-2 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Stop automatic synchronization</button>
+   </>}
   </div>}
   {actionMessage&&<p role="status" className="mt-2 text-[11px] leading-5">{actionMessage}</p>}
   {message&&<p role="status" className="mt-2 text-[11px] leading-5">{message}</p>}
@@ -107,7 +118,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
    </div>
    {(report.comparison.requiresReview||report.reconciliation.requiresResolution)&&<FinanceSourceReview key={report.revision} workspace={workspace} remote={report.remote} choices={choices} onChoices={setChoices}/>}
    <p className="mt-2 font-semibold">{(report.comparison.requiresReview||report.reconciliation.requiresResolution)?'Reconciliation required before enrollment. No automatic merge.':'Matching baseline. Review and explicitly enroll before sending.'}</p>
-   {!workspace.financeSync&&!report.comparison.requiresReview&&!report.reconciliation.requiresResolution&&<button type="button" disabled={busy||actionBusy} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
+   {!workspace.financeSync&&!report.comparison.requiresReview&&!report.reconciliation.requiresResolution&&<button type="button" disabled={busy||actionBusy||autoEnabled} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
   </div>}
  </details>;
 }
