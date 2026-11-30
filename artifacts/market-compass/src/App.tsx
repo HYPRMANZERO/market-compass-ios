@@ -114,12 +114,11 @@ function useWorkspaceVault() {
   const [savedAt, setSavedAt] = useState('');
   const [lastRecord, setLastRecord] = useState<EncryptedRecord | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveFailed,setSaveFailed]=useState(false);
   const [backupSettings, setBackupSettings] = useState<DailyBackupSettings>(loadDailyBackupSettings);
   const [backupMessage, setBackupMessage] = useState('');
   const [dailyBackupPending, setDailyBackupPending] = useState(() => { const settings = loadDailyBackupSettings(); return settings.enabled && settings.lastSnapshotDate === localDate() && settings.lastExportRequestedAt.slice(0, 10) !== localDate(); });
   const snapshotRunning = useRef(false);
-  const dataRef = useRef(data);
-  dataRef.current = data;
   const passwordRef = useRef(password);
   passwordRef.current = password;
 
@@ -144,7 +143,7 @@ function useWorkspaceVault() {
       const restored = await decryptWorkspace<WorkspaceData>(stored, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Vault contains an invalid workspace.');
       if(epoch!==sessionEpoch.current)return;
-      committedRecord.current=stored;
+      committedRecord.current=stored;setSaveFailed(false);
       setEnabled(false); setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
       setSavedAt(stored.updatedAt); setLastRecord(stored); setGeneration((n) => n + 1);
       // The saved vault is authoritative. Never restore old plaintext over it.
@@ -164,7 +163,7 @@ function useWorkspaceVault() {
       if(epoch!==sessionEpoch.current)return;
       if(!await compareAndSwapVault(null,record))throw Error('A workspace already exists. Unlock it instead.');
       if(epoch!==sessionEpoch.current)return;
-      committedRecord.current=record;
+      committedRecord.current=record;setSaveFailed(false);
       setEnabled(false); setRestoredData(initial); setPassword(entered); setHasVault(true);
       setSavedAt(record.updatedAt); setLastRecord(record); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
@@ -190,8 +189,8 @@ function useWorkspaceVault() {
         });
         writeQueue.current = next;
         await next;
-        if (!cancelled&&epoch===sessionEpoch.current) { setSavedAt(record.updatedAt); setLastRecord(record); setError(''); }
-      } catch (e) { if (!cancelled) setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Export a backup.`); }
+        if (!cancelled&&epoch===sessionEpoch.current) { setSavedAt(record.updatedAt); setLastRecord(record); setSaveFailed(false); setError(''); }
+      } catch (e) { if (!cancelled&&epoch===sessionEpoch.current) { setSaveFailed(true); setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Do not lock or reload before protecting unsaved changes. A regular backup contains only the last saved record.`); } }
       finally { if (!cancelled) setSaving(false); }
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
@@ -272,13 +271,13 @@ function useWorkspaceVault() {
       if(epoch!==sessionEpoch.current)return;
       if(!await compareAndSwapVault(expected,incoming))throw Error('Workspace changed while restoring. No records replaced.');
       if(epoch!==sessionEpoch.current)return;
-      committedRecord.current=incoming;
+      committedRecord.current=incoming;setSaveFailed(false);
       setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
       setSavedAt(incoming.updatedAt); setLastRecord(incoming); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  return { data, setData, password, initializing, hasVault, hasLegacy, error, savedAt, saving, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  return { data, setData, password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -1529,11 +1528,12 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="mt-2 text-[11px] leading-5 text-muted-foreground">New South African workspaces default to ZAR. Changing the label does not convert previously entered amounts. Historical market charts remain in their provider currency; an optional reference FX estimate appears under Markets.</p>
         {data.currencyReviewRequired && <p className="mt-2 font-semibold text-[11px] text-destructive">Review previously entered amounts in Debt Plan before calculating.</p>}
       </div>
+      {vault.saveFailed&&<p role="alert" className="text-[12px] font-semibold text-destructive">Unsaved changes need review. Keep this workspace open. Regular export contains the last saved record only; backup and lock is disabled.</p>}
       <div className="grid gap-2 sm:grid-cols-2">
         <button type="button" disabled={vault.saving || !vault.savedAt} onClick={() => { void vault.exportBackup(); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">
           <ShieldCheck size={16}/> Export encrypted backup
         </button>
-        <button type="button" disabled={vault.saving || !vault.savedAt} onClick={() => { void vault.exportBackup().then(saved => { if (saved) vault.lock(); }); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
+        <button type="button" disabled={vault.saving || vault.saveFailed || !vault.savedAt} onClick={() => { void vault.exportBackup().then(saved => { if (saved) vault.lock(); }); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
       </div>
       <button type="button" onClick={() => setDailyOpen(value => !value)} className="flex min-h-11 w-full items-center justify-between rounded-xl border border-border bg-background px-3 text-[12px] font-semibold">
         <span>Daily backup settings</span><ChevronDown size={17} className={dailyOpen ? 'rotate-180' : ''}/>
