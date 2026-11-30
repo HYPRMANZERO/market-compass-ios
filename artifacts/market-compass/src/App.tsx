@@ -15,6 +15,17 @@ import {applySavedCategoryChanges,allowedSavedCategory} from '@/lib/savedCategor
 import {expenseCategoryNeedsSorting} from '@/lib/monthlyExpenses';
 import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
+import FinanceSyncEnrollmentReview from '@/components/FinanceSyncEnrollmentReview';
+import SignedFinanceEnrollment from '@/components/SignedFinanceEnrollment';
+import PwaUpdateNotice from '@/components/PwaUpdateNotice';
+import {commitReviewedMatchingEnrollment} from '@/lib/financeEnrollmentAtomic';
+import type {SignedEnrollmentInput} from '@/lib/financeEnrollmentInput';
+import {enrollMatchingBaseline,type FinanceSyncState} from '@/lib/financeSyncState';
+import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
+import {createFinanceSyncCycle} from '@/lib/financeSyncCycle';
+import {createFinanceSyncScheduler} from '@/lib/financeSyncScheduler';
+import {runReviewedDeletion,type FinanceDeletionRecovery} from '@/lib/financeDeletionReview';
+import {runFinanceSessionStep} from '@/lib/financeSyncSession';
 import {applyConfirmedDebtBalances} from '@/lib/debtBalanceReview';
 import DebtRepaymentProgress from '@/components/DebtRepaymentProgress';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
@@ -73,7 +84,7 @@ import {
   LoaderCircle, Menu, Plus, ReceiptText, Search, Share, ShieldCheck, Trash2, TrendingUp, Upload, WalletCards, X,
 } from 'lucide-react';
 import { Link, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
-import { encryptWorkspace, decryptWorkspace, readVault, writeVault, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
+import { encryptWorkspace, decryptWorkspace, readVault, compareAndSwapVault, sameVaultRecord, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
 import { backupDue, localDate, loadDailyBackupSettings, persistDailyBackupSettings, type DailyBackupSettings } from '@/lib/dailyBackup';
 
 const queryClient = new QueryClient();
@@ -82,7 +93,7 @@ type DraftStatus = 'pending' | 'approved' | 'rejected';
 type Draft = { id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limitPrice: number; rationale: string; status: DraftStatus; createdAt: string };
 type DebtAccount = { id: string; name: string; balance: string; apr: string; minimumPayment: string };
 type QueuedCommand = AssistantCommand & { id: string; status: 'pending'; createdAt: string; originalText: string };
-type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
+type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; financeDeletionRecovery?:FinanceDeletionRecovery[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
 // The owner is in South Africa. Locale tags like en-US are not evidence of physical region.
 // All new installations start in ZAR; the user can change country and currency explicitly.
 const initialRegion = 'ZA';
@@ -113,16 +124,30 @@ function useWorkspaceVault() {
   const [savedAt, setSavedAt] = useState('');
   const [lastRecord, setLastRecord] = useState<EncryptedRecord | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveFailed,setSaveFailed]=useState(false);
   const [backupSettings, setBackupSettings] = useState<DailyBackupSettings>(loadDailyBackupSettings);
   const [backupMessage, setBackupMessage] = useState('');
   const [dailyBackupPending, setDailyBackupPending] = useState(() => { const settings = loadDailyBackupSettings(); return settings.enabled && settings.lastSnapshotDate === localDate() && settings.lastExportRequestedAt.slice(0, 10) !== localDate(); });
   const snapshotRunning = useRef(false);
-  const dataRef = useRef(data);
-  dataRef.current = data;
   const passwordRef = useRef(password);
   passwordRef.current = password;
 
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
+  const committedRecord = useRef<EncryptedRecord|null>(null);
+  const sessionEpoch = useRef(0);
+  const currentWorkspace=useRef(data);currentWorkspace.current=data;
+  const committedWorkspace=useRef<WorkspaceData|null>(null);
+  const financeActionRunning=useRef(false);
+  const financeScheduler=useRef<ReturnType<typeof createFinanceSyncScheduler>|null>(null);
+  const [autoFinanceState,setAutoFinanceState]=useState<ReturnType<ReturnType<typeof createFinanceSyncScheduler>['getState']>>('stopped');
+  const stopFinanceAuto=()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();setAutoFinanceState('stopped');};
+  useEffect(()=>()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();},[]);
+  useEffect(()=>{
+    const notify=()=>financeScheduler.current?.notify();
+    const pageHide=()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();setAutoFinanceState('stopped');};
+    window.addEventListener('online',notify);window.addEventListener('offline',notify);document.addEventListener('visibilitychange',notify);window.addEventListener('pagehide',pageHide);
+    return()=>{window.removeEventListener('online',notify);window.removeEventListener('offline',notify);document.removeEventListener('visibilitychange',notify);window.removeEventListener('pagehide',pageHide);};
+  },[]);
   const [generation, setGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
   const [enabled, setEnabled] = useState(false);
@@ -132,12 +157,16 @@ function useWorkspaceVault() {
     return () => { active = false; };
   }, []);
   const unlock = async (entered: string) => {
-    setError('');
+    stopFinanceAuto();setError('');
     try {
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
       const stored = await readVault();
       if (!stored) throw new Error('There is no encrypted vault yet. Create one below.');
       const restored = await decryptWorkspace<WorkspaceData>(stored, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Vault contains an invalid workspace.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=stored;committedWorkspace.current=null;setSaveFailed(false);
       setEnabled(false); setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
       setSavedAt(stored.updatedAt); setLastRecord(stored); setGeneration((n) => n + 1);
       // The saved vault is authoritative. Never restore old plaintext over it.
@@ -146,23 +175,30 @@ function useWorkspaceVault() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const create = async (entered: string) => {
+    stopFinanceAuto();
     if (entered.length < 12) { setError('Choose a password of at least 12 characters.'); return; }
     setError('');
     try {
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
       if (await readVault()) throw new Error('An existing vault must be unlocked or imported, not overwritten.');
       const initial = readLegacyWorkspace();
       const record = await encryptWorkspace(initial, entered);
-      await writeVault(record);
+      if(epoch!==sessionEpoch.current)return;
+      if(!await compareAndSwapVault(null,record))throw Error('A workspace already exists. Unlock it instead.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=record;committedWorkspace.current=null;setSaveFailed(false);
       setEnabled(false); setRestoredData(initial); setPassword(entered); setHasVault(true);
       setSavedAt(record.updatedAt); setLastRecord(record); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const lock = () => { setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
+  const lock = () => { stopFinanceAuto();sessionEpoch.current++; committedRecord.current=null; committedWorkspace.current=null; setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
   // Debounced, serialized saves. The active generation is invalidated on lock/unlock.
   useEffect(() => {
     if (!enabled || !password) return;
     let cancelled = false;
+    const epoch=sessionEpoch.current;
     setSaving(true);
     const t = window.setTimeout(async () => {
       try {
@@ -170,13 +206,15 @@ function useWorkspaceVault() {
         if (cancelled) return;
         // Serialize IndexedDB commits so an older auto-save cannot land after a newer one.
         const next = writeQueue.current.catch(() => {}).then(async () => {
-          if (cancelled) return;
-          await writeVault(record);
+          if (cancelled||epoch!==sessionEpoch.current) return;
+          const expected=committedRecord.current;
+          if(!expected||!await compareAndSwapVault(expected,record))throw Error('Another workspace writer changed the encrypted record. Changes were not saved; reconcile before continuing.');
+          if(epoch===sessionEpoch.current){committedRecord.current=record;committedWorkspace.current=data;}
         });
         writeQueue.current = next;
         await next;
-        if (!cancelled) { setSavedAt(record.updatedAt); setLastRecord(record); setError(''); }
-      } catch (e) { if (!cancelled) setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Export a backup.`); }
+        if (!cancelled&&epoch===sessionEpoch.current) { setSavedAt(record.updatedAt); setLastRecord(record); setSaveFailed(false); setError(''); }
+      } catch (e) { if (!cancelled&&epoch===sessionEpoch.current) { setSaveFailed(true); setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Do not lock or reload before protecting unsaved changes. A regular backup contains only the last saved record.`); } }
       finally { if (!cancelled) setSaving(false); }
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
@@ -194,29 +232,29 @@ function useWorkspaceVault() {
   useEffect(() => {
     if (!password) return;
     let disposed = false;
+    const epoch=sessionEpoch.current;
     const check = async () => {
       const settings = loadDailyBackupSettings();
       if (!backupDue(settings) || snapshotRunning.current || !passwordRef.current) return;
       snapshotRunning.current = true;
       try {
-        const snapshot = dataRef.current;
-        const record = await encryptWorkspace(snapshot, passwordRef.current);
-        if (disposed) return;
-        // Run behind pending auto-saves and serialize against future saves.
+        // Daily restore points are copies of the last committed ciphertext,
+        // never independent live-workspace writers. Serialize with auto-save.
+        let copied=false;
         const operation = writeQueue.current.catch(() => {}).then(async () => {
-          if (disposed) return;
-          await writeVault(record);
+          if (disposed||epoch!==sessionEpoch.current) return;
+          const record=committedRecord.current;
+          if(!record||!sameVaultRecord(record,await readVault()))throw Error('Workspace changed; reconcile before creating a backup.');
           await storeDailySnapshot(record, localDate());
+          copied=true;
         });
         writeQueue.current = operation;
         await operation;
-        if (disposed) return;
-        if (disposed) return;
+        if (disposed||!copied||epoch!==sessionEpoch.current) return;
         const updated = { ...settings, lastSnapshotDate: localDate() };
         persistDailyBackupSettings(updated); setBackupSettings(updated);
         setDailyBackupPending(true);
-        setBackupMessage('Daily encrypted backup prepared locally. Tap Save to Files to export it.');
-        setSavedAt(record.updatedAt); setLastRecord(record);
+        setBackupMessage('Daily encrypted backup of the last saved workspace prepared locally. Tap Save to Files to export it.');
       } catch (e) {
         if (!disposed) setError(`Scheduled backup failed: ${e instanceof Error ? e.message : String(e)}`);
       } finally { snapshotRunning.current = false; }
@@ -242,22 +280,117 @@ function useWorkspaceVault() {
       return true;
     } catch (e) { setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`); return false; }
   };
+  // Export and lock must refer to the same fully saved state, including
+  // edits that may arrive while the native share sheet is open.
+  const exportAndLock=async()=>{
+    const local=currentWorkspace.current,epoch=sessionEpoch.current,record=committedRecord.current;
+    if(!record||committedWorkspace.current!==local||financeActionRunning.current||!sameVaultRecord(lastRecord,record))return;
+    if(!await exportBackup())return;
+    if(sessionEpoch.current!==epoch||currentWorkspace.current!==local||committedWorkspace.current!==local||!sameVaultRecord(record,committedRecord.current)||financeActionRunning.current){
+      setBackupMessage('Workspace changed during export. Save a fresh backup before locking.');return;
+    }
+    lock();
+  };
   const importBackup = async (file: File, entered: string) => {
-    setError('');
+    stopFinanceAuto();setError('');
     try {
-      if (await readVault() && !window.confirm('Replace the existing local vault with this backup? Export your current vault first.')) return;
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
+      const expected=await readVault();
+      if (expected && !window.confirm('Replace the existing local vault with this backup? Export your current vault first.')) return;
       if (file.size > 30 * 1024 * 1024) throw new Error('This backup exceeds the 30 MB import limit.');
       const incoming: unknown = JSON.parse(await file.text()); validateRecord(incoming);
       const restored = await decryptWorkspace<WorkspaceData>(incoming, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Backup is not a Market Compass workspace.');
       setEnabled(false);
-      await writeVault(incoming);
+      if(epoch!==sessionEpoch.current)return;
+      if(!await compareAndSwapVault(expected,incoming))throw Error('Workspace changed while restoring. No records replaced.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=incoming;committedWorkspace.current=null;setSaveFailed(false);
       setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
       setSavedAt(incoming.updatedAt); setLastRecord(incoming); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  return { data, setData, password, initializing, hasVault, hasLegacy, error, savedAt, saving, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  // Finance metadata transitions go through the same guarded autosave as
+  // normal edits. A network sender never independently replaces UI state.
+  const withFinanceSession=async<T,>(action:(session:{
+    current:()=>WorkspaceData;verifySaved:(expected:WorkspaceData)=>Promise<void>;
+    commit:(expected:WorkspaceData,next:WorkspaceData)=>Promise<void>;isActive:()=>boolean;
+  })=>Promise<T>,permission:()=>boolean=()=>true):Promise<T>=>{
+    if(!password||!permission()||financeActionRunning.current)throw Error('Unlock the vault and wait for the current synchronization action.');
+    financeActionRunning.current=true;
+    const epoch=sessionEpoch.current;
+    const isActive=()=>sessionEpoch.current===epoch&&!!passwordRef.current&&permission();
+    const verifySaved=async(expected:WorkspaceData)=>{
+      for(let i=0;i<150;i++){
+        if(!isActive())throw Error('Vault session ended.');
+        if(committedWorkspace.current===expected){
+          const encrypted=committedRecord.current;
+          if(!encrypted||!sameVaultRecord(encrypted,await readVault()))throw Error('Another writer changed the vault. Review before synchronization.');
+          if(!isActive()||committedWorkspace.current!==expected)throw Error('Workspace changed. Try again.');
+          return;
+        }
+        await new Promise<void>(resolve=>window.setTimeout(resolve,100));
+      }
+      throw Error('Encrypted save not confirmed. Keep the workspace open and review save status.');
+    };
+    const commit=async(expected:WorkspaceData,next:WorkspaceData)=>{
+      if(!isActive()||currentWorkspace.current!==expected)throw Error('Workspace changed. Review before retrying.');
+      setRestoredData(old=>old===expected?next:old);
+      await verifySaved(next);
+    };
+    try{return await action({current:()=>currentWorkspace.current,verifySaved,commit,isActive});}
+    finally{financeActionRunning.current=false;}
+  };
+  const enrollFinance=async(remote:FinanceSnapshot)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before enrollment.');
+    const local=session.current();
+    await session.verifySaved(local);
+    if(!session.isActive()||session.current()!==local||local.currencyReviewRequired)throw Error('Review the current financial workspace first.');
+    const next=enrollMatchingBaseline(local,remote,true);
+    await session.commit(local,next);
+  });
+  const sendFinanceBatch=async(send:(op:PreparedFinanceMutation)=>Promise<SyncReceipt>)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before manual sending.');
+    if(session.current().currencyReviewRequired)throw Error('Review currency before synchronization.');
+    return runFinanceSessionStep({...session,send});
+  });
+  const applyFinanceDeletion=async(credential:string,approval:{reviewDigest:string;documentsReviewed:boolean},permission:()=>boolean)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before deletion review.');
+    const client=createFinanceSyncClient({edition:currentAssistantEdition(),pageOrigin:window.location.origin,credential,canRequest:session.isActive});
+    return runReviewedDeletion({...session,client,approval});
+  },permission);
+  const enrollLockedFinance=async(input:SignedEnrollmentInput,entered:string,permission:()=>boolean)=>{
+    if(passwordRef.current||financeActionRunning.current||!permission())throw Error('Enrollment requires an idle locked vault.');
+    financeActionRunning.current=true;
+    const epoch=++sessionEpoch.current;
+    const active=()=>sessionEpoch.current===epoch&&!passwordRef.current&&permission();
+    try{
+      await writeQueue.current.catch(()=>{});
+      if(!active())throw Error('Locked session changed.');
+      const client=createFinanceSyncClient({edition:currentAssistantEdition(),pageOrigin:window.location.origin,credential:input.credential,canRequest:active});
+      const result=await commitReviewedMatchingEnrollment({...input,approved:true,password:entered,isActive:active,client});
+      if(result.status!=='enrolled')throw Error('Enrollment not confirmed.');
+      // Remain locked; the next unlock must reload the committed ciphertext.
+      committedRecord.current=null;committedWorkspace.current=null;setHasVault(true);
+    }finally{financeActionRunning.current=false;}
+  };
+  const startFinanceAuto=(credential:string)=>{
+    if(!passwordRef.current||financeScheduler.current||financeActionRunning.current||!currentWorkspace.current.financeSync)throw Error('Unlock and enroll the workspace before enabling automatic synchronization.');
+    if(!/^[A-Za-z0-9_-]{64,128}$/.test(credential))throw Error('Dedicated ledger credential required.');
+    const edition=currentAssistantEdition(),pageOrigin=window.location.origin;
+    ledgerEndpoint(edition,pageOrigin);
+    const epoch=sessionEpoch.current,cycle=createFinanceSyncCycle<WorkspaceData>();
+    const eligible=()=>sessionEpoch.current===epoch&&!!passwordRef.current&&document.visibilityState==='visible'&&navigator.onLine;
+    const scheduler:ReturnType<typeof createFinanceSyncScheduler>=createFinanceSyncScheduler({eligible,onState:state=>{if(financeScheduler.current===scheduler)setAutoFinanceState(state);},run:async active=>{
+      const client=createFinanceSyncClient({edition,pageOrigin,credential,canRequest:active});
+      return withFinanceSession(session=>cycle({session,client,isOnline:()=>navigator.onLine}),active);
+    }});
+    financeScheduler.current=scheduler;scheduler.start();
+  };
+  const retryFinanceAuto=()=>financeScheduler.current?.retry();
+  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,enrollLockedFinance,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, exportAndLock, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -268,8 +401,9 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
   const vaultOrigin=typeof window!=='undefined'?window.location.host:'';
   const [entered, setEntered] = useState('');
   const [busy, setBusy] = useState(false);
-  const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } finally { setBusy(false); } };
-  return <main className="mc-vault-entry fin-vault flex min-h-[100dvh] flex-col px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))] text-white sm:justify-center">
+  const busyRef=useRef(false);
+  const run = async (action: () => Promise<void>) => { if(busyRef.current)throw Error('Vault action already running.');busyRef.current=true;setBusy(true); try { await action(); } finally { busyRef.current=false;setBusy(false); } };
+  return <><PwaUpdateNotice locked={!vault.initializing} canApply={()=>!busyRef.current&&!entered}/><main className="mc-vault-entry fin-vault flex min-h-[100dvh] flex-col px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-[calc(16px+env(safe-area-inset-top))] text-white sm:justify-center">
     <div className="mx-auto w-full max-w-[390px]">
       <div className="mb-4 flex items-center gap-3 px-1">
         <span className="fin-brandmark grid h-11 w-11 shrink-0 place-items-center"><Compass size={22}/></span>
@@ -299,12 +433,13 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
         {vault.error && <p role="alert" className="mt-3 rounded-xl bg-destructive/10 p-3 text-[12px] text-destructive">{vault.error}</p>}
         {vault.initializing ? <p className="mt-4 text-[12px]">Opening your encrypted storage…</p> : <>
           <label className="mt-4 block text-[12px] font-semibold" htmlFor="vault-password">{vault.hasVault ? 'Vault password' : 'Choose a password (12+ characters)'}</label>
-          <input id="vault-password" type="password" autoComplete="off" value={entered} onChange={e => setEntered(e.target.value)}
+          <input id="vault-password" type="password" autoComplete="off" disabled={busy} value={entered} onChange={e => setEntered(e.target.value)}
             className="mt-2 h-12 min-h-12 w-full rounded-xl border border-input bg-background px-3.5 text-[16px]" style={{minHeight:48}} placeholder="Enter your private password" />
           <button type="button" disabled={busy || !entered} onClick={() => { void run(() => vault.hasVault ? vault.unlock(entered) : vault.create(entered)); }}
             className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-[13px] font-bold text-primary-foreground disabled:opacity-40">
             <ShieldCheck size={17}/>{busy ? 'Opening…' : vault.hasVault ? 'Unlock Market Compass' : 'Create encrypted workspace'}
           </button>
+          {vault.hasVault&&<SignedFinanceEnrollment busy={busy} password={entered} onApply={(input,password,active)=>run(()=>vault.enrollLockedFinance(input,password,active))}/>}
           <details className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-3 text-[12px]">
             <summary className="cursor-pointer font-semibold">Restore from encrypted backup</summary>
             <p className="mt-2 leading-5 text-muted-foreground">Enter the backup password above. Restoring replaces the saved vault on this device.</p>
@@ -316,7 +451,7 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
       <div className="mt-4 flex items-center justify-center gap-2 text-center text-[10px] text-white/70"><ShieldCheck size={13}/> Encrypted on your device · Offline-ready</div>
       <p className="mt-1.5 text-center text-[10px] leading-4 text-white/60">Keep your password and exported encrypted backup safe.</p>
     </div>
-  </main>;
+  </main></>;
 }
 
 // Product edition is selected at build time where available. Server privileges are independent.
@@ -1444,7 +1579,7 @@ function NotFound() {
 function Router() {
   const vault = useWorkspaceVault();
   if (!vault.password) return <VaultScreen vault={vault} />;
-  return <UnlockedRouter vault={vault} />;
+  return <><PwaUpdateNotice locked={false}/><UnlockedRouter vault={vault} /></>;
 }
 function OfflineOnlyBanner() {
   // Security and provider limitations are available under Vault & Settings.
@@ -1480,10 +1615,11 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     <div className="space-y-3 border-t border-border px-4 pb-4 pt-3">
       <p className="text-[12px] leading-5 text-muted-foreground">Your debt details and market history stay in this device's encrypted vault. Installing Market Compass on a second device does not automatically sync it. Back up your vault to move it safely.</p>
       <div className="rounded-xl border border-border bg-muted/40 p-3" aria-label="Private synchronization status">
-        <p className="text-[12px] font-bold">Private synchronization · Not connected</p>
-        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} local change batch(es) awaiting future synchronization. {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} No records have been sent to HYPRBOX by this queue.</p>
+        <p className="text-[12px] font-bold">Private synchronization · {data.financeSync?(vault.autoFinanceState==='stopped'?'Enrolled · manual':`Enrolled · ${vault.autoFinanceState}`):'Not connected'}</p>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} pending local change batch(es). {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} {data.financeSync?'Automatic synchronization is optional for this unlocked session.':'This device has not enrolled a matching baseline.'}</p>
         {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
       </div>
+      <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch} autoState={vault.autoFinanceState} onStartAuto={vault.startFinanceAuto} onStopAuto={vault.stopFinanceAuto} onRetryAuto={vault.retryFinanceAuto} onApplyDeletion={vault.applyFinanceDeletion}/>
       <div className="rounded-xl border border-border bg-muted/40 p-3">
         <div className="flex items-center justify-between"><span className="text-[12px] font-bold">Local currency &amp; region</span><span className="rounded-full bg-background px-2.5 py-1 text-[11px] font-bold">{data.currency}</span></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -1507,11 +1643,12 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="mt-2 text-[11px] leading-5 text-muted-foreground">New South African workspaces default to ZAR. Changing the label does not convert previously entered amounts. Historical market charts remain in their provider currency; an optional reference FX estimate appears under Markets.</p>
         {data.currencyReviewRequired && <p className="mt-2 font-semibold text-[11px] text-destructive">Review previously entered amounts in Debt Plan before calculating.</p>}
       </div>
+      {vault.saveFailed&&<p role="alert" className="text-[12px] font-semibold text-destructive">Unsaved changes need review. Keep this workspace open. Regular export contains the last saved record only; backup and lock is disabled.</p>}
       <div className="grid gap-2 sm:grid-cols-2">
         <button type="button" disabled={vault.saving || !vault.savedAt} onClick={() => { void vault.exportBackup(); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">
           <ShieldCheck size={16}/> Export encrypted backup
         </button>
-        <button type="button" disabled={vault.saving || !vault.savedAt} onClick={() => { void vault.exportBackup().then(saved => { if (saved) vault.lock(); }); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
+        <button type="button" disabled={vault.saving || vault.saveFailed || !vault.savedAt} onClick={() => { void vault.exportAndLock(); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
       </div>
       <button type="button" onClick={() => setDailyOpen(value => !value)} className="flex min-h-11 w-full items-center justify-between rounded-xl border border-border bg-background px-3 text-[12px] font-semibold">
         <span>Daily backup settings</span><ChevronDown size={17} className={dailyOpen ? 'rotate-180' : ''}/>

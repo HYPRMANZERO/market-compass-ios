@@ -31,7 +31,14 @@ if (!publicFiles.some(f => f.endsWith('index.html'))) throw Error('Build is miss
 const assets = publicFiles.filter(f => /assets\/.+\.(?:js|css)$/.test(relative(root, f).replaceAll(sep, '/')));
 if (!assets.some(f => f.endsWith('.js')) || !assets.some(f => f.endsWith('.css'))) throw Error('Build is missing the compiled JavaScript or CSS.');
 const sorted = publicFiles.map(p => './' + relative(root, p).split(sep).join('/')).sort();
-const id = createHash('sha256').update(sorted.join('\n')).digest('hex').slice(0, 16);
+const digest=createHash('sha256');
+digest.update(await readFile(sw));
+for(const file of sorted){digest.update(file+'\0');digest.update(await readFile(join(root,file)));digest.update('\0');}
+const id=digest.digest('hex').slice(0,16);
+const index=join(root,'index.html');
+const html=await readFile(index,'utf8');
+if(!html.includes('</head>')||html.includes('name="mc-build"'))throw Error('Invalid build identity injection.');
+await writeFile(index,html.replace('</head>','<meta name="mc-build" content="'+id+'" />\n</head>'));
 let source = await readFile(sw, 'utf8');
 if (!source.includes('__PRECACHE_JSON__') || !source.includes('__BUILD_ID__')) throw Error('Service worker placeholders missing.');
 source = source.replace('__PRECACHE_JSON__', JSON.stringify(sorted)).replaceAll('__BUILD_ID__', id);

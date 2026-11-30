@@ -258,6 +258,7 @@ async function main(){
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
     await expectText(tab,'Create encrypted workspace','initial synthetic vault screen');
+    assert.equal(await tab.invoke(()=>!!document.querySelector('[aria-label="Signed pending-journal enrollment"]')),false,'fresh unapproved origin must not expose signed enrollment');
     const login=await tab.invoke(function(){
       const wrapper=document.querySelector('.mc-vault-entry');
       const card=wrapper?.querySelector('.rounded-\\[22px\\]');
@@ -297,6 +298,14 @@ async function main(){
     await click(tab,'Create encrypted workspace');
     await expectText(tab,'Encrypted vault & settings','synthetic vault created');
     console.log('PASS: isolated AES-GCM vault creation in actual browser');
+
+    const syncEnrollment=await tab.invoke(()=>{
+      const panel=document.querySelector('[aria-label="Private ledger enrollment review"]');
+      return {present:!!panel,credentialInput:!!panel?.querySelector('input[type="password"]'),notice:panel?.textContent.includes('approved installed editions'),autoControl:[...panel?.querySelectorAll('button')??[]].some(b=>b.textContent.includes('Enable automatic synchronization'))};
+    });
+    assert.deepEqual(syncEnrollment,{present:true,credentialInput:false,notice:true,autoControl:false},'unapproved synthetic origin must not accept ledger credentials or enable automatic sync');
+    console.log('PASS: sync enrollment is visible but denies credential entry on unapproved origins');
+
 
     const ui=await tab.invoke(function(){
       const hero=document.querySelector('.mc-wallet-hero');
@@ -1190,12 +1199,12 @@ async function main(){
     });
     await waitFor(()=>tab.invoke(()=>!!document.querySelector('.mc-composer-input')),'transaction recording composer');
     const recordPrompt='Record this: This month (26 nov 2026):\nSalary - 123.45\nGym - 6.78';
-    async function sendRecording(){
+    async function sendRecording(prompt=recordPrompt){
       await tab.invoke(function(prompt){
         const field=document.querySelector('.mc-composer-input');
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,prompt);
         field.dispatchEvent(new Event('input',{bubbles:true}));
-      },recordPrompt);
+      },prompt);
       await waitFor(()=>tab.invoke(()=>!!document.querySelector('button[aria-label="Send question"]:not([disabled])')),'recording submit enabled');
       await tab.invoke(()=>document.querySelector('button[aria-label="Send question"]').click());
       await waitFor(()=>tab.invoke(()=>document.querySelectorAll('[aria-label="Review transaction batch"] fieldset').length===2),'two editable review rows');
@@ -1228,6 +1237,36 @@ async function main(){
     await sendRecording();
     await expectText(tab,'Possible duplicate or repeated transaction','repeat batch blocked');
     console.log('PASS: chat review commits two synthetic ledger rows to encrypted storage and blocks replay');
+    // Simulate a competing encrypted writer on the isolated synthetic origin.
+    // Preserve the real committed fixture's ciphertext and change its record
+    // metadata. The stale workspace must not overwrite this record.
+    await click(tab,'Cancel review');
+    const external={...await storedRecord(tab),updatedAt:'2026-11-30T12:00:00.000Z'};
+    await tab.invoke(async record=>{
+      const db=await new Promise((resolve,reject)=>{
+        const req=indexedDB.open('market-compass-local-vault',1);
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      });
+      try{await new Promise((resolve,reject)=>{
+        const tx=db.transaction('records','readwrite');
+        tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
+        tx.objectStore('records').put(record,'workspace');
+      });}finally{db.close();}
+    },external);
+    await sendRecording('Record this: This month (26 nov 2026):\nSalary - 124.45\nGym - 7.78');
+    await expectText(tab,'Added 2 entries to this device','stale local editor created unsaved synthetic rows');
+    await tab.invoke(()=>{
+      const home=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')].find(a=>a.textContent.includes('Home'));
+      if(!home)throw Error('Home tab missing');home.click();
+    });
+    await waitFor(()=>tab.invoke(()=>{
+      const panel=document.querySelector('#mc-backup-controls');
+      if(!panel)return false;panel.open=true;
+      const lock=[...panel.querySelectorAll('button')].find(b=>b.textContent.includes('Backup & lock app'));
+      return panel.textContent.includes('Unsaved changes need review')&&lock?.disabled;
+    }),'stale encrypted writer warning and backup-lock guard');
+    assert.deepEqual(await storedRecord(tab),external,'stale auto-save cannot replace competing committed ciphertext');
+    console.log('PASS: encrypted workspace compare-and-swap preserves competing write and warns about unsaved changes');
     console.log('BROWSER RELEASE GATE PASS (synthetic data, Chromium; not iPhone Safari)');
   }finally{
     tab?.close();

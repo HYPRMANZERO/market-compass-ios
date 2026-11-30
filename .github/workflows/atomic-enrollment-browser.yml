@@ -1,0 +1,23 @@
+name: Atomic enrollment browser recovery
+on:
+  pull_request:
+    paths:
+      - 'artifacts/market-compass/src/lib/localVault.ts'
+      - 'artifacts/market-compass/src/lib/financeEnrollment*.ts'
+      - 'scripts/atomic-enrollment-browser-gate.mjs'
+      - '.github/workflows/atomic-enrollment-browser.yml'
+  push:
+    branches: ['fix/finance-sync-client-20261130']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: google-chrome --version
+      - run: node scripts/atomic-enrollment-browser-gate.mjs
