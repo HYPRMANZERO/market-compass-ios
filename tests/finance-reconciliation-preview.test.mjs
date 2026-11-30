@@ -46,3 +46,12 @@ test('invalid duplicate IDs, invalid snapshot revision and fractional cents fail
  assert.throws(()=>preview(local(),{...remote(),revision:-1}));
  assert.throws(()=>preview(local([{...row,amount:10.001}]),remote()));
 });
+
+import {enrollMatchingBaseline} from '../artifacts/market-compass/src/lib/financeSyncState.ts';
+test('matching but ambiguous histories cannot bypass the enrollment UI guard',()=>{
+ const rows=[row,{...row,id:'r2'}];
+ assert.throws(()=>enrollMatchingBaseline(local(rows),remote(rows),true));
+ const orphan={...row,kind:'debt-payment',debtAccountId:'missing'};
+ assert.throws(()=>enrollMatchingBaseline(local([orphan]),remote([orphan]),true));
+ assert.equal(enrollMatchingBaseline(local([row]),remote([row]),true).financeSync.revision,4);
+});
