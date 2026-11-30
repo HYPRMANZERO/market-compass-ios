@@ -235,3 +235,45 @@ export async function storeDailySnapshot(record: EncryptedRecord, date: string):
     });
   } finally { db.close(); }
 }
+
+const ENROLLMENT_RECOVERY_KEY='finance-enrollment-original-v1';
+/** One transaction saves an immutable recovery record and the new workspace.
+ * Existing recovery evidence is never overwritten, including after restore.
+ * The calling session must prevent non-coordinated workspace writers.
+ */
+export async function commitEnrollmentVault(expected:EncryptedRecord,next:EncryptedRecord,isActive:()=>boolean):Promise<boolean>{
+ validateRecord(expected);validateRecord(next);
+ if(!isActive())return false;
+ const db=await openDb();
+ try{return await new Promise<boolean>((resolve,reject)=>{
+  const tx=db.transaction(OBJECT_STORE,'readwrite'),store=tx.objectStore(OBJECT_STORE);
+  let matched=false;
+  tx.oncomplete=()=>resolve(matched);
+  tx.onerror=()=>reject(tx.error??new Error('Enrollment transaction failed.'));
+  tx.onabort=()=>reject(tx.error??new Error('Enrollment transaction aborted.'));
+  const current=store.get(RECORD_KEY);
+  current.onsuccess=()=>{
+   try{
+    const actual=(current.result as EncryptedRecord|undefined)??null;
+    if(!isActive()||!actual||!sameVaultRecord(actual,expected)||JSON.stringify(actual)!==JSON.stringify(expected))return;
+    const recovery=store.get(ENROLLMENT_RECOVERY_KEY);
+    recovery.onsuccess=()=>{
+     try{
+      if(!isActive()||recovery.result!==undefined)return;
+      store.add(expected,ENROLLMENT_RECOVERY_KEY);
+      store.put(next,RECORD_KEY);
+      matched=true;
+     }catch{tx.abort();}
+    };
+   }catch{tx.abort();}
+  };
+ });}finally{db.close();}
+}
+export async function readEnrollmentRecovery():Promise<EncryptedRecord|null>{
+ const db=await openDb();
+ try{return await new Promise((resolve,reject)=>{
+  const req=db.transaction(OBJECT_STORE,'readonly').objectStore(OBJECT_STORE).get(ENROLLMENT_RECOVERY_KEY);
+  req.onsuccess=()=>resolve((req.result as EncryptedRecord|undefined)??null);
+  req.onerror=()=>reject(req.error);
+ });}finally{db.close();}
+}
