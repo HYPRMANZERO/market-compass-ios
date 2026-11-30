@@ -111,3 +111,55 @@ test('transport errors, locked vault and failed durable save cannot report refre
  await assert.rejects(runFinanceRefresh({...f.options,client:{...f.client,pull:async()=>{f.close();return snapshot;}}}));
  assert.equal(f.saved(),old);
 });
+
+import {createFinanceSyncCycle} from '../artifacts/market-compass/src/lib/financeSyncCycle.ts';
+function cycleFixture(){
+ const f=fixture(),run=createFinanceSyncCycle();
+ let revision=0,requests=[],online=true;
+ const client={send:async op=>{requests.push('send:'+op.operationId);revision++;return receipt(op);},
+ status:async()=>{requests.push('status');return {authorityId,revision,rowCount:f.saved().expenseEntries.length,accountCount:f.saved().accounts.length};},
+ pull:async()=>assert.fail('unchanged revision must not pull')};
+ return {...f,run,requests,client,options:{session:f.session,client,isOnline:()=>online},setOnline:v=>{online=v;}};
+}
+test('cycle sends pending changes before checking for remote updates and avoids unchanged download',async()=>{
+ const f=cycleFixture();
+ assert.deepEqual(await f.run(f.options),{status:'unchanged',sent:1,revision:1});
+ assert.deepEqual(f.requests,['send:op1','status']);assert.equal(f.saved().financeOutbox.changes.length,0);
+});
+test('cycle is single-flight and releases its guard after failure',async()=>{
+ const f=cycleFixture();let release;const wait=new Promise(resolve=>{release=resolve});
+ const first=f.run({...f.options,client:{...f.client,send:async()=>{await wait;throw Error('lost');}}});
+ assert.deepEqual(await f.run(f.options),{status:'busy',sent:0,revision:null});
+ release();await assert.rejects(first,/lost/);
+ assert.ok(f.saved().financeSync.prepared);
+ assert.deepEqual(await f.run(f.options),{status:'unchanged',sent:1,revision:1});
+});
+test('cycle caps outgoing batches and never pulls with remaining edits',async()=>{
+ const f=cycleFixture();
+ for(let i=2;i<=5;i++){f.edit(old=>captureFinanceChange(old,{...old,expenseEntries:[...old.expenseEntries,{...row,id:'r'+i,amount:12+i}]},'op'+i,createdAt));}f.save();
+ assert.deepEqual(await f.run(f.options),{status:'pending',sent:3,revision:3});
+ assert.deepEqual(f.requests,['send:op1','send:op2','send:op3']);
+ assert.deepEqual(f.saved().financeOutbox.changes.map(x=>x.id),['op4','op5']);
+ assert.deepEqual(await f.run(f.options),{status:'unchanged',sent:2,revision:5});
+});
+test('cycle makes no offline requests and preserves exact prepared send after connection loss',async()=>{
+ const f=cycleFixture();f.setOnline(false);
+ assert.deepEqual(await f.run(f.options),{status:'offline',sent:0,revision:0});assert.equal(f.requests.length,0);
+ f.setOnline(true);let original;
+ await assert.rejects(f.run({...f.options,client:{...f.client,send:async op=>{original=op;f.setOnline(false);throw Error('network lost');}}}));
+ assert.deepEqual(f.saved().financeSync.prepared,original);
+ assert.deepEqual(await f.run(f.options),{status:'offline',sent:0,revision:0});
+ f.setOnline(true);await f.run({...f.options,client:{...f.client,send:async op=>{assert.deepEqual(op,original);return f.client.send(op);}}});
+ assert.equal(f.saved().financeOutbox.changes.length,0);
+});
+test('cycle stops on conflict without rebasing, dropping pending edits or pulling',async()=>{
+ const f=cycleFixture();
+ await assert.rejects(f.run({...f.options,client:{...f.client,send:async()=>{throw Error('Finance reconciliation required');}}}),/reconciliation/);
+ assert.equal(f.saved().financeOutbox.changes.length,1);assert.equal(f.saved().financeSync.revision,0);
+ assert.ok(f.saved().financeSync.prepared);assert.equal(f.requests.length,0);
+});
+test('clean cycle receives new remote revision through existing save coordinator',async()=>{
+ const f=refreshFixture(),run=createFinanceSyncCycle();
+ assert.deepEqual(await run({session:f.session,client:{...f.client,send:async()=>assert.fail('no send')},isOnline:()=>true}),{status:'refreshed',sent:0,revision:2});
+ assert.deepEqual(f.saved().expenseEntries,snapshot.rows);assert.equal(f.saved().financeOutbox.changes.length,0);
+});
