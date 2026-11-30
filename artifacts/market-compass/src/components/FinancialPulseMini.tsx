@@ -4,7 +4,7 @@ import {Activity,ArrowRight,ShieldCheck} from 'lucide-react';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import {calculateFinancialPulse} from '@/lib/financialPulseForecast';
 import {localDate} from '@/lib/dailyBackup';
-import {recurringSpendCandidates} from '@/lib/recurringSpendInsights';
+import {recurringPaymentReviews} from '@/lib/recurringSpendInsights';
 import {nextFinancialPulseReview} from '@/lib/financialPulseGuidance';
 
 const zar=(n:number)=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR',maximumFractionDigits:2}).format(n);
@@ -18,8 +18,8 @@ export default function FinancialPulseMini({entries,currency}:{entries:readonly 
     if(currency!=='ZAR')return null;
     const pulse=calculateFinancialPulse({asOf:today,approvedEntries:entries});
     const out=pulse.recorded.expenses+pulse.recorded.debtPayments;
-    const patterns=recurringSpendCandidates(entries,today,'ZAR');
-    const nextReview=nextFinancialPulseReview(pulse,patterns.length);
+    const patterns=recurringPaymentReviews(entries,today,'ZAR');
+    const nextReview=nextFinancialPulseReview(pulse,patterns.filter(p=>p.confidence==='observed-pattern').length);
     let lastEntryDate:string|null=null;
     for(const e of entries){
       if(e&&e.currency==='ZAR'&&e.date<=today&&/^\d{4}-\d{2}-\d{2}$/.test(e.date)&&
@@ -47,13 +47,15 @@ export default function FinancialPulseMini({entries,currency}:{entries:readonly 
     <p className="mt-2 rounded-xl bg-muted/35 px-3 py-2 text-[11px] leading-5" aria-label="Next Financial Pulse review">
       <strong>Next review:</strong> {nextReview.description} <Link href={nextReview.destination} className="font-bold text-primary underline underline-offset-2">Open review</Link>
     </p>
-    {patterns.length>0&&<details className="mt-3 rounded-xl border border-border p-3" aria-label="Observed recurring spending">
+    {<details className="mt-3 rounded-xl border border-border p-3" aria-label="Observed recurring spending">
       <summary className="cursor-pointer text-[11px] font-bold">Observed recurring spending ({patterns.length})</summary>
-      <p className="mt-2 text-[10px] leading-4 text-muted-foreground">Three consecutive approved salary-cycle observations. Patterns are not confirmed future bills or bank debits.</p>
-      <ul className="mt-2 space-y-2">{patterns.slice(0,4).map(item=><li key={item.key} className="flex items-start justify-between gap-3 text-[11px]">
-        <span className="min-w-0 break-words">{item.label}<span className="block text-[10px] text-muted-foreground">Last observed {item.lastDate} · Review in Spend</span></span>
+      <p className="mt-2 text-[10px] leading-4 text-muted-foreground">Updates from approved entries. Established patterns require three comparable consecutive cycles; newer or changed payments are marked for review. No future debit is assumed.</p>
+      {!patterns.length&&<p className="mt-2 text-[11px] text-muted-foreground">No repeated outflows supported by recent approved entries yet.</p>}
+      <ul className="mt-2 space-y-2">{patterns.map(item=><li key={item.key} className="flex items-start justify-between gap-3 text-[11px]">
+        <span className="min-w-0 break-words">{item.label}<span className="block text-[10px] text-muted-foreground">{item.confidence==='observed-pattern'?'Established observation':'Needs review'} · {item.observedCount} cycles · {item.currentCycleObserved?'Recorded this cycle':'Not observed this cycle'}<span className="block">Last observed {item.lastDate}</span><span className="block">{item.reason}</span>{item.minAmount!==item.maxAmount&&<span className="block">Range {zar(item.minAmount)} to {zar(item.maxAmount)}</span>}</span></span>
         <strong className="shrink-0 tabular-nums">{zar(item.recentAmount)}</strong>
       </li>)}</ul>
+      <Link href="/expenses" className="mt-3 inline-flex min-h-10 items-center text-[11px] font-semibold text-primary underline">Review or update source payments</Link>
     </details>}
     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">{pulse.recorded.count} approved or manually recorded entry(s); {pulse.recorded.excludedInvalidOrDuplicate} excluded. Read-only; no live bank sync.</p>
   </section>;
