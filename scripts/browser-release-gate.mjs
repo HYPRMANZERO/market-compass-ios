@@ -1199,10 +1199,14 @@ async function main(){
         const packed=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(record.iv)},key,bytes(record.ciphertext));
         const payload=record.compression==='gzip'?await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():packed;
         const data=JSON.parse(new TextDecoder().decode(payload));
-        return data.expenseEntries.filter(e=>e.date==='2026-11-26'&&((e.description==='Salary'&&e.amount===123.45&&e.kind==='income')||(e.description==='Gym'&&e.amount===6.78&&e.kind==='expense'))).length;
+        const recorded=data.expenseEntries.filter(e=>e.date==='2026-11-26'&&((e.description==='Salary'&&e.amount===123.45&&e.kind==='income')||(e.description==='Gym'&&e.amount===6.78&&e.kind==='expense')));
+        const journal=data.financeOutbox;
+        if(recorded.length!==2||journal?.version!==1||journal.needsReconciliation)return 0;
+        const matching=journal.changes.filter(batch=>recorded.every(entry=>batch.ledger.some(change=>change.id===entry.id&&change.before===null&&JSON.stringify(change.after)===JSON.stringify(entry))));
+        return matching.length===1?recorded.length:0;
       },record,pass);
       return count===2;
-    },'confirmed rows durably present in encrypted IndexedDB',12000);
+    },'confirmed rows and exactly one matching offline batch durably present in encrypted IndexedDB',12000);
     await click(tab,'Close review');
     await sendRecording();
     await expectText(tab,'Possible duplicate or repeated transaction','repeat batch blocked');
