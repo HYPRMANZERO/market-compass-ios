@@ -54,3 +54,47 @@ export function previewFinanceReconciliation(local:FinanceWorkspace,remote:Finan
   transactions:{matched:ledger.matched,localOnly:ledger.localOnly.length,remoteOnly:ledger.remoteOnly.length,conflicts:ledger.conflictingIds.length,possibleDuplicateGroups:ledger.possibleDuplicates.length,localCandidates:ledger.unambiguousLocal.length,remoteCandidates:ledger.unambiguousRemote.length},
   accounts:{matched:accounts.matched,localOnly:accounts.localOnly.length,remoteOnly:accounts.remoteOnly.length,conflicts:accounts.conflictingIds.length,possibleDuplicateGroups:accounts.possibleDuplicates.length,localCandidates:accounts.unambiguousLocal.length,remoteCandidates:accounts.unambiguousRemote.length}};
 }
+
+/** Private review only. The caller holds decisions in memory and must discard
+ * them whenever either snapshot changes. No journal or authority mutation. */
+export function financeConflictEvidence(local:FinanceWorkspace,remote:FinanceSnapshot){
+ previewFinanceReconciliation(local,remote);
+ function evidence<T extends {id:string}>(a:T[],b:T[],key:(x:T)=>string,limit:number){
+  const left=index(a,limit),right=index(b,limit),details=inspect(a,b,key,limit);
+  return {
+   conflicts:details.conflictingIds.map(id=>({id,device:left.get(id)!,authority:right.get(id)!})),
+   duplicates:details.possibleDuplicates.map(ids=>ids.map(id=>({id,device:left.get(id)??null,authority:right.get(id)??null})))
+  };
+ }
+ return {transactions:evidence(local.expenseEntries,remote.rows,rowKey,10000),
+  accounts:evidence(local.accounts,remote.accounts,x=>normalized(x.name),200)};
+}
+export type FinanceSourceChoice={id:string;collection:'transactions'|'accounts';source:'device'|'authority'};
+/** Preview same-ID choices only. Independent-ID duplicates are never dropped;
+ * this intentionally does not authorize a baseline, even if all choices are made. */
+export function previewFinanceSourceChoices(local:FinanceWorkspace,remote:FinanceSnapshot,choices:readonly FinanceSourceChoice[]){
+ const evidence=financeConflictEvidence(local,remote);
+ const allowed=new Set([...evidence.transactions.conflicts.map(x=>'transactions:'+x.id),...evidence.accounts.conflicts.map(x=>'accounts:'+x.id)]);
+ const chosen=new Map<string,'device'|'authority'>();
+ for(const c of choices){
+  const k=c.collection+':'+c.id;
+  if(!allowed.has(k)||chosen.has(k)||!['device','authority'].includes(c.source))throw Error('Invalid reconciliation choice.');
+  chosen.set(k,c.source);
+ }
+ function selected<T extends {id:string}>(collection:'transactions'|'accounts',a:T[],b:T[]){
+  const combined=new Map(b.map(x=>[x.id,x]));
+  for(const x of a){
+   const k=collection+':'+x.id;
+   if(!allowed.has(k)||chosen.get(k)==='device')combined.set(x.id,x);
+   else if(!chosen.has(k))combined.delete(x.id); // unresolved: omit only from the illustrative draft
+  }
+  return [...combined.values()];
+ }
+ const rows=selected('transactions',local.expenseEntries,remote.rows),accounts=selected('accounts',local.accounts,remote.accounts);
+ const draft:FinanceWorkspace={...local,expenseEntries:rows,accounts};
+ const check=previewFinanceReconciliation(draft,{...remote,rows,accounts});
+ return {chosen:chosen.size,unresolved:allowed.size-chosen.size,transactionCount:rows.length,accountCount:accounts.length,
+  remainingDuplicateTransactions:check.transactions.possibleDuplicateGroups,remainingDuplicateAccounts:check.accounts.possibleDuplicateGroups,
+  unresolvedDebtLinks:check.orphanCount,journalNeedsReview:check.pending>0||check.journalNeedsReview,
+  unsupportedCurrency:check.unsupportedCurrency,canCommit:false as const};
+}
