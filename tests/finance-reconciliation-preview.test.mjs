@@ -55,3 +55,31 @@ test('matching but ambiguous histories cannot bypass the enrollment UI guard',()
  assert.throws(()=>enrollMatchingBaseline(local([orphan]),remote([orphan]),true));
  assert.equal(enrollMatchingBaseline(local([row]),remote([row]),true).financeSync.revision,4);
 });
+
+import {financeConflictEvidence,previewFinanceSourceChoices} from '../artifacts/market-compass/src/lib/financeReconciliationPreview.ts';
+test('conflict review exposes both complete versions without altering either history',()=>{
+ const l=local([row],[account]),r=remote([{...row,amount:11}],[{...account,balance:'4000'}]);
+ const before=JSON.stringify([l,r]),e=financeConflictEvidence(l,r);
+ assert.equal(e.transactions.conflicts[0].device.amount,10);
+ assert.equal(e.transactions.conflicts[0].authority.amount,11);
+ assert.equal(e.accounts.conflicts[0].authority.balance,'4000');
+ assert.equal(JSON.stringify([l,r]),before);
+});
+test('explicit source selections form a non-committable draft without clearing unresolved duplicate groups',()=>{
+ const l=local([row,{...row,id:'r2',amount:11}],[account]),r=remote([{...row,amount:11}],[{...account,balance:'4000'}]);
+ const before=JSON.stringify([l,r]);
+ assert.equal(previewFinanceSourceChoices(l,r,[]).unresolved,2);
+ const draft=previewFinanceSourceChoices(l,r,[{collection:'transactions',id:'r1',source:'authority'},{collection:'accounts',id:'a1',source:'device'}]);
+ assert.equal(draft.chosen,2);assert.equal(draft.unresolved,0);
+ assert.equal(draft.remainingDuplicateTransactions,1);assert.equal(draft.canCommit,false);
+ assert.equal(JSON.stringify([l,r]),before);
+});
+test('invalid or repeated source selections reject and independent ID duplicates remain visible',()=>{
+ const l=local([row]),r=remote([{...row,id:'r2'}]);
+ assert.equal(financeConflictEvidence(l,r).transactions.duplicates[0].length,2);
+ assert.throws(()=>previewFinanceSourceChoices(l,r,[{collection:'transactions',id:'r1',source:'device'}]));
+ const conflicted=remote([{...row,amount:11}]);
+ const c={collection:'transactions',id:'r1',source:'device'};
+ assert.throws(()=>previewFinanceSourceChoices(l,conflicted,[c,c]));
+ assert.equal(previewFinanceSourceChoices(l,r,[]).canCommit,false);
+});
