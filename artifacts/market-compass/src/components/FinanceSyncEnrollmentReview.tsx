@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {currentAssistantEdition} from '@/lib/assistantEdition';
 import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
 import {enrollmentComparison,type SyncWorkspace} from '@/lib/financeSyncState';
-import {previewFinanceReconciliation} from '@/lib/financeReconciliationPreview';
+import {previewFinanceReconciliation,financeConflictEvidence,previewFinanceSourceChoices,type FinanceSourceChoice} from '@/lib/financeReconciliationPreview';
 
 type Comparison=ReturnType<typeof enrollmentComparison>;
 type Reconciliation=ReturnType<typeof previewFinanceReconciliation>;
@@ -14,6 +14,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
  const [busy,setBusy]=useState(false);
  const [report,setReport]=useState<{comparison:Comparison;reconciliation:Reconciliation;revision:number;remote:FinanceSnapshot}|null>(null);
  const [message,setMessage]=useState('');
+ const [choices,setChoices]=useState<FinanceSourceChoice[]>([]);
  const [actionBusy,setActionBusy]=useState(false);
  const [actionMessage,setActionMessage]=useState('');
  const mounted=useRef(true);
@@ -24,7 +25,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
  let supported=false;
  try{ledgerEndpoint(edition,window.location.origin);supported=true;}catch{/* Never send credentials from preview or unapproved origins. */}
  useEffect(()=>()=>{requestId.current++;},[]);
- useEffect(()=>{requestId.current++;setBusy(false);setReport(null);setMessage('');},[workspace.expenseEntries,workspace.accounts,workspace.financeOutbox,workspace.currency]);
+ useEffect(()=>{requestId.current++;setBusy(false);setReport(null);setChoices([]);setMessage('');},[workspace.expenseEntries,workspace.accounts,workspace.financeOutbox,workspace.currency]);
  async function compare(){
   if(!supported||busy||actionBusy||!/^[A-Za-z0-9_-]{64,128}$/.test(credential))return;
   const snapshot=latest.current;
@@ -32,7 +33,7 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
   const token=credential;
   // Credential is neither a banking password nor part of the workspace.
   // Clear the field immediately; use only this invocation's memory.
-  setCredential('');setBusy(true);setReport(null);setMessage('');
+  setCredential('');setBusy(true);setReport(null);setChoices([]);setMessage('');
   try{
    const client=createFinanceSyncClient({edition,pageOrigin:window.location.origin,credential:token});
    const status=await client.status();
@@ -104,8 +105,40 @@ export default function FinanceSyncEnrollmentReview({workspace,onEnroll,onSend}:
     {report.reconciliation.journalNeedsReview&&<p>Offline journal requires review.</p>}
     <p className="mt-1 text-muted-foreground">Possible duplicates are not confirmed matches. Candidates are preview only; no records are merged, uploaded or deleted.</p>
    </div>
+   {report.comparison.requiresReview&&<FinanceSourceReview key={report.revision} workspace={workspace} remote={report.remote} choices={choices} onChoices={setChoices}/>}
    <p className="mt-2 font-semibold">{(report.comparison.requiresReview||report.reconciliation.requiresResolution)?'Reconciliation required before enrollment. No automatic merge.':'Matching baseline. Review and explicitly enroll before sending.'}</p>
    {!workspace.financeSync&&!report.comparison.requiresReview&&!report.reconciliation.requiresResolution&&<button type="button" disabled={busy||actionBusy} onClick={()=>void enroll()} className="mt-3 min-h-12 w-full rounded-xl border border-border px-3 text-[12px] font-semibold">Enroll matching baseline</button>}
   </div>}
  </details>;
+}
+
+function FinanceSourceReview({workspace,remote,choices,onChoices}:{workspace:SyncWorkspace;remote:FinanceSnapshot;choices:FinanceSourceChoice[];onChoices:(next:FinanceSourceChoice[])=>void}){
+ try{
+  const evidence=financeConflictEvidence(workspace,remote);
+  const draft=previewFinanceSourceChoices(workspace,remote,choices);
+  const groups=[...evidence.transactions.conflicts.map(x=>({...x,collection:'transactions' as const})),...evidence.accounts.conflicts.map(x=>({...x,collection:'accounts' as const}))];
+  const duplicates=[...evidence.transactions.duplicates.map(group=>({collection:'transactions',group})),...evidence.accounts.duplicates.map(group=>({collection:'accounts',group}))];
+  if(groups.length>100||duplicates.length>100||duplicates.some(x=>x.group.length>100))return <p role="status">Large history requires a separate reviewed reconciliation. Nothing has changed.</p>;
+  const summarize=(value:Record<string,unknown>)=>Object.entries(value).map(([k,v])=>k+': '+String(v??'not set')).join('\n');
+  return <details className="mt-2 rounded-lg border border-border p-2">
+   <summary className="min-h-11 cursor-pointer font-semibold">Review conflicting records (draft only)</summary>
+   <p>Choices stay in this comparison and do not save, upload or remove any records.</p>
+   {groups.map(x=><fieldset key={x.collection+':'+x.id} className="mt-2 rounded border border-border p-2">
+    <legend className="font-semibold">{x.collection} · {x.id}</legend>
+    {(['device','authority'] as const).map(source=><label key={source} className="mt-1 block rounded border border-border p-2">
+     <input type="radio" name={'reconcile:'+x.collection+':'+x.id} checked={choices.some(c=>c.collection===x.collection&&c.id===x.id&&c.source===source)} onChange={()=>onChoices([...choices.filter(c=>c.collection!==x.collection||c.id!==x.id),{collection:x.collection,id:x.id,source}])}/> {source==='device'?'Keep device version in draft':'Keep HYPRBOX version in draft'}
+     <pre className="whitespace-pre-wrap break-all text-[11px]">{summarize(x[source])}</pre>
+    </label>)}
+   </fieldset>)}
+   {duplicates.map(({collection,group},i)=><details key={collection+':'+i} className="mt-2 rounded border border-border p-2">
+    <summary>Possible duplicate {collection} group {i+1}</summary>
+    {group.map(x=><div key={x.id} className="mt-2 break-all">
+     {x.device&&<pre className="whitespace-pre-wrap break-all">Device: {summarize(x.device)}</pre>}
+     {x.authority&&<pre className="whitespace-pre-wrap break-all">HYPRBOX: {summarize(x.authority)}</pre>}
+    </div>)}
+   </details>)}
+   <p className="mt-2">Selected conflicts: {draft.chosen}; unresolved: {draft.unresolved}. Remaining potential duplicate groups: {draft.remainingDuplicateTransactions+draft.remainingDuplicateAccounts}. Unresolved debt links: {draft.unresolvedDebtLinks}.</p>
+   <p className="mt-1 font-semibold">Draft only. Applying choices and transferring the approved baseline are not enabled.</p>
+  </details>;
+ }catch{return <p role="status">Record comparison changed or could not be reviewed. Compare again. No changes saved.</p>;}
 }
