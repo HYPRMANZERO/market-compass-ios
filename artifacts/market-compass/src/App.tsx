@@ -17,7 +17,9 @@ import {appendConfirmedRows} from '@/lib/confirmedTransactionBatch';
 import {captureFinanceChange,emptyFinanceOutbox,outboxStatus,type FinanceOutbox} from '@/lib/financeOutbox';
 import FinanceSyncEnrollmentReview from '@/components/FinanceSyncEnrollmentReview';
 import {enrollMatchingBaseline,type FinanceSyncState} from '@/lib/financeSyncState';
-import type {FinanceSnapshot,PreparedFinanceMutation,SyncReceipt} from '@/lib/financeSyncClient';
+import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
+import {createFinanceSyncCycle} from '@/lib/financeSyncCycle';
+import {createFinanceSyncScheduler} from '@/lib/financeSyncScheduler';
 import {runFinanceSessionStep} from '@/lib/financeSyncSession';
 import {applyConfirmedDebtBalances} from '@/lib/debtBalanceReview';
 import DebtRepaymentProgress from '@/components/DebtRepaymentProgress';
@@ -131,6 +133,15 @@ function useWorkspaceVault() {
   const currentWorkspace=useRef(data);currentWorkspace.current=data;
   const committedWorkspace=useRef<WorkspaceData|null>(null);
   const financeActionRunning=useRef(false);
+  const financeScheduler=useRef<ReturnType<typeof createFinanceSyncScheduler>|null>(null);
+  const [autoFinanceState,setAutoFinanceState]=useState<ReturnType<ReturnType<typeof createFinanceSyncScheduler>['getState']>>('stopped');
+  const stopFinanceAuto=()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();setAutoFinanceState('stopped');};
+  useEffect(()=>()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();},[]);
+  useEffect(()=>{
+    const notify=()=>financeScheduler.current?.notify();
+    window.addEventListener('online',notify);window.addEventListener('offline',notify);document.addEventListener('visibilitychange',notify);
+    return()=>{window.removeEventListener('online',notify);window.removeEventListener('offline',notify);document.removeEventListener('visibilitychange',notify);};
+  },[]);
   const [generation, setGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
   const [enabled, setEnabled] = useState(false);
@@ -140,7 +151,7 @@ function useWorkspaceVault() {
     return () => { active = false; };
   }, []);
   const unlock = async (entered: string) => {
-    setError('');
+    stopFinanceAuto();setError('');
     try {
       const epoch=++sessionEpoch.current;
       await writeQueue.current.catch(()=>{});
@@ -158,6 +169,7 @@ function useWorkspaceVault() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const create = async (entered: string) => {
+    stopFinanceAuto();
     if (entered.length < 12) { setError('Choose a password of at least 12 characters.'); return; }
     setError('');
     try {
@@ -175,7 +187,7 @@ function useWorkspaceVault() {
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const lock = () => { sessionEpoch.current++; committedRecord.current=null; committedWorkspace.current=null; setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
+  const lock = () => { stopFinanceAuto();sessionEpoch.current++; committedRecord.current=null; committedWorkspace.current=null; setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
   // Debounced, serialized saves. The active generation is invalidated on lock/unlock.
   useEffect(() => {
     if (!enabled || !password) return;
@@ -263,7 +275,7 @@ function useWorkspaceVault() {
     } catch (e) { setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`); return false; }
   };
   const importBackup = async (file: File, entered: string) => {
-    setError('');
+    stopFinanceAuto();setError('');
     try {
       const epoch=++sessionEpoch.current;
       await writeQueue.current.catch(()=>{});
@@ -288,11 +300,11 @@ function useWorkspaceVault() {
   const withFinanceSession=async<T,>(action:(session:{
     current:()=>WorkspaceData;verifySaved:(expected:WorkspaceData)=>Promise<void>;
     commit:(expected:WorkspaceData,next:WorkspaceData)=>Promise<void>;isActive:()=>boolean;
-  })=>Promise<T>):Promise<T>=>{
-    if(!password||financeActionRunning.current)throw Error('Unlock the vault and wait for the current synchronization action.');
+  })=>Promise<T>,permission:()=>boolean=()=>true):Promise<T>=>{
+    if(!password||!permission()||financeActionRunning.current)throw Error('Unlock the vault and wait for the current synchronization action.');
     financeActionRunning.current=true;
     const epoch=sessionEpoch.current;
-    const isActive=()=>sessionEpoch.current===epoch&&!!passwordRef.current;
+    const isActive=()=>sessionEpoch.current===epoch&&!!passwordRef.current&&permission();
     const verifySaved=async(expected:WorkspaceData)=>{
       for(let i=0;i<150;i++){
         if(!isActive())throw Error('Vault session ended.');
@@ -315,6 +327,7 @@ function useWorkspaceVault() {
     finally{financeActionRunning.current=false;}
   };
   const enrollFinance=async(remote:FinanceSnapshot)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before enrollment.');
     const local=session.current();
     await session.verifySaved(local);
     if(!session.isActive()||session.current()!==local||local.currencyReviewRequired)throw Error('Review the current financial workspace first.');
@@ -322,10 +335,25 @@ function useWorkspaceVault() {
     await session.commit(local,next);
   });
   const sendFinanceBatch=async(send:(op:PreparedFinanceMutation)=>Promise<SyncReceipt>)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before manual sending.');
     if(session.current().currencyReviewRequired)throw Error('Review currency before synchronization.');
     return runFinanceSessionStep({...session,send});
   });
-  return { data, setData, enrollFinance, sendFinanceBatch, password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  const startFinanceAuto=(credential:string)=>{
+    if(!passwordRef.current||financeScheduler.current||financeActionRunning.current||!currentWorkspace.current.financeSync)throw Error('Unlock and enroll the workspace before enabling automatic synchronization.');
+    if(!/^[A-Za-z0-9_-]{64,128}$/.test(credential))throw Error('Dedicated ledger credential required.');
+    const edition=currentAssistantEdition(),pageOrigin=window.location.origin;
+    ledgerEndpoint(edition,pageOrigin);
+    const epoch=sessionEpoch.current,cycle=createFinanceSyncCycle<WorkspaceData>();
+    const eligible=()=>sessionEpoch.current===epoch&&!!passwordRef.current&&document.visibilityState==='visible'&&navigator.onLine;
+    const scheduler=createFinanceSyncScheduler({eligible,onState:state=>{if(financeScheduler.current===scheduler)setAutoFinanceState(state);},run:async active=>{
+      const client=createFinanceSyncClient({edition,pageOrigin,credential,canRequest:active});
+      return withFinanceSession(session=>cycle({session,client,isOnline:()=>navigator.onLine}),active);
+    }});
+    financeScheduler.current=scheduler;scheduler.start();
+  };
+  const retryFinanceAuto=()=>financeScheduler.current?.retry();
+  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -1548,11 +1576,11 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     <div className="space-y-3 border-t border-border px-4 pb-4 pt-3">
       <p className="text-[12px] leading-5 text-muted-foreground">Your debt details and market history stay in this device's encrypted vault. Installing Market Compass on a second device does not automatically sync it. Back up your vault to move it safely.</p>
       <div className="rounded-xl border border-border bg-muted/40 p-3" aria-label="Private synchronization status">
-        <p className="text-[12px] font-bold">Private synchronization · {data.financeSync?'Manual enrollment':'Not connected'}</p>
-        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} pending local change batch(es). {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} {data.financeSync?'Manual send only. Remote updates are not automatically applied.':'This device has not enrolled a matching baseline.'}</p>
+        <p className="text-[12px] font-bold">Private synchronization · {data.financeSync?(vault.autoFinanceState==='stopped'?'Enrolled · manual':`Enrolled · ${vault.autoFinanceState}`):'Not connected'}</p>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} pending local change batch(es). {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} {data.financeSync?'Automatic synchronization is optional for this unlocked session.':'This device has not enrolled a matching baseline.'}</p>
         {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
       </div>
-      <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch}/>
+      <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch} autoState={vault.autoFinanceState} onStartAuto={vault.startFinanceAuto} onStopAuto={vault.stopFinanceAuto} onRetryAuto={vault.retryFinanceAuto}/>
       <div className="rounded-xl border border-border bg-muted/40 p-3">
         <div className="flex items-center justify-between"><span className="text-[12px] font-bold">Local currency &amp; region</span><span className="rounded-full bg-background px-2.5 py-1 text-[11px] font-bold">{data.currency}</span></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
