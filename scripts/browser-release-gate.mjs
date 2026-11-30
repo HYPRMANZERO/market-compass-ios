@@ -258,6 +258,7 @@ async function main(){
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
     await expectText(tab,'Create encrypted workspace','initial synthetic vault screen');
+    assert.equal(await tab.invoke(()=>!!document.querySelector('[aria-label="Signed pending-journal enrollment"]')),false,'fresh unapproved origin must not expose signed enrollment');
     const login=await tab.invoke(function(){
       const wrapper=document.querySelector('.mc-vault-entry');
       const card=wrapper?.querySelector('.rounded-\\[22px\\]');
