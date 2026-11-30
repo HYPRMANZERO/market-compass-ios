@@ -167,3 +167,20 @@ test('atomic enrollment rejects a signed but nonmatching baseline, concurrent ed
  await assert.rejects(commitReviewedMatchingEnrollment({...f.options,clock:()=>now,client:{...f.options.client,status:async()=>{now=f.payload.expiresAt;return f.status;}}}));
  assert.deepEqual(f.read(),old);assert.equal(f.recovery(),null);
 });
+
+import {parseSignedEnrollmentInput} from '../artifacts/market-compass/src/lib/financeEnrollmentInput.ts';
+test('signed enrollment inputs are bounded and require separately supplied trust',()=>{
+ const envelope={payload:'{"synthetic":true}',signature:'A'.repeat(86)};
+ const valid=[JSON.stringify(envelope),btoa('synthetic SPKI'),'A'.repeat(64),'S'.repeat(64)];
+ const result=parseSignedEnrollmentInput(...valid);
+ assert.deepEqual(result.envelope,envelope);assert.equal(result.trustedFingerprint,'a'.repeat(64));
+ assert.equal(new TextDecoder().decode(result.trustedSpki),'synthetic SPKI');
+ for(const args of [
+  [JSON.stringify({...envelope,key:'untrusted'}),...valid.slice(1)],
+  ['x'.repeat(8193),...valid.slice(1)],
+  [valid[0],'invalid!',...valid.slice(2)],
+  [valid[0],valid[1],'',valid[3]],
+  [valid[0],valid[1],valid[2],'short'],
+  [JSON.stringify({...envelope,signature:'x'}),...valid.slice(1)]
+ ])assert.throws(()=>parseSignedEnrollmentInput(...args));
+});
