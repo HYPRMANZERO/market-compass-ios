@@ -20,6 +20,7 @@ import {enrollMatchingBaseline,type FinanceSyncState} from '@/lib/financeSyncSta
 import {createFinanceSyncClient,ledgerEndpoint,type FinanceSnapshot,type PreparedFinanceMutation,type SyncReceipt} from '@/lib/financeSyncClient';
 import {createFinanceSyncCycle} from '@/lib/financeSyncCycle';
 import {createFinanceSyncScheduler} from '@/lib/financeSyncScheduler';
+import {runReviewedDeletion,type FinanceDeletionRecovery} from '@/lib/financeDeletionReview';
 import {runFinanceSessionStep} from '@/lib/financeSyncSession';
 import {applyConfirmedDebtBalances} from '@/lib/debtBalanceReview';
 import DebtRepaymentProgress from '@/components/DebtRepaymentProgress';
@@ -88,7 +89,7 @@ type DraftStatus = 'pending' | 'approved' | 'rejected';
 type Draft = { id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limitPrice: number; rationale: string; status: DraftStatus; createdAt: string };
 type DebtAccount = { id: string; name: string; balance: string; apr: string; minimumPayment: string };
 type QueuedCommand = AssistantCommand & { id: string; status: 'pending'; createdAt: string; originalText: string };
-type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
+type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; financeDeletionRecovery?:FinanceDeletionRecovery[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
 // The owner is in South Africa. Locale tags like en-US are not evidence of physical region.
 // All new installations start in ZAR; the user can change country and currency explicitly.
 const initialRegion = 'ZA';
@@ -340,6 +341,11 @@ function useWorkspaceVault() {
     if(session.current().currencyReviewRequired)throw Error('Review currency before synchronization.');
     return runFinanceSessionStep({...session,send});
   });
+  const applyFinanceDeletion=async(credential:string,approval:{reviewDigest:string;documentsReviewed:boolean},permission:()=>boolean)=>withFinanceSession(async session=>{
+    if(financeScheduler.current)throw Error('Stop automatic synchronization before deletion review.');
+    const client=createFinanceSyncClient({edition:currentAssistantEdition(),pageOrigin:window.location.origin,credential,canRequest:session.isActive});
+    return runReviewedDeletion({...session,client,approval});
+  },permission);
   const startFinanceAuto=(credential:string)=>{
     if(!passwordRef.current||financeScheduler.current||financeActionRunning.current||!currentWorkspace.current.financeSync)throw Error('Unlock and enroll the workspace before enabling automatic synchronization.');
     if(!/^[A-Za-z0-9_-]{64,128}$/.test(credential))throw Error('Dedicated ledger credential required.');
@@ -354,7 +360,7 @@ function useWorkspaceVault() {
     financeScheduler.current=scheduler;scheduler.start();
   };
   const retryFinanceAuto=()=>financeScheduler.current?.retry();
-  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -1581,7 +1587,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{syncStatus.pending} pending local change batch(es). {vault.saving?'Local encrypted save in progress.':'Check vault save status before closing.'} {data.financeSync?'Automatic synchronization is optional for this unlocked session.':'This device has not enrolled a matching baseline.'}</p>
         {syncStatus.needsReconciliation&&<p role="alert" className="mt-2 text-[11px] font-semibold">Full reconciliation required before synchronization. Local records and any existing queue are preserved.</p>}
       </div>
-      <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch} autoState={vault.autoFinanceState} onStartAuto={vault.startFinanceAuto} onStopAuto={vault.stopFinanceAuto} onRetryAuto={vault.retryFinanceAuto}/>
+      <FinanceSyncEnrollmentReview workspace={data} onEnroll={vault.enrollFinance} onSend={vault.sendFinanceBatch} autoState={vault.autoFinanceState} onStartAuto={vault.startFinanceAuto} onStopAuto={vault.stopFinanceAuto} onRetryAuto={vault.retryFinanceAuto} onApplyDeletion={vault.applyFinanceDeletion}/>
       <div className="rounded-xl border border-border bg-muted/40 p-3">
         <div className="flex items-center justify-between"><span className="text-[12px] font-bold">Local currency &amp; region</span><span className="rounded-full bg-background px-2.5 py-1 text-[11px] font-bold">{data.currency}</span></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
