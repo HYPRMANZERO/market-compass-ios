@@ -59,3 +59,55 @@ test('session closure and failed acknowledgment save do not report success',asyn
  },send:async op=>receipt(op)}),/ack save failed/);
  assert.equal(g.saved().financeOutbox.changes.length,1);
 });
+
+import {runFinanceRefresh,prepareFinanceRefresh} from '../artifacts/market-compass/src/lib/financeSyncPull.ts';
+const remoteAccount={id:'loan1',name:'Synthetic loan',balance:'100',apr:'5',minimumPayment:'10'};
+const snapshot={authorityId,revision:2,rows:[{...row,amount:15},{...row,id:'r2',amount:13}],accounts:[remoteAccount]};
+function refreshFixture(){
+ const f=fixture();
+ f.edit(old=>({...old,financeOutbox:emptyFinanceOutbox(),financeSync:{...old.financeSync,revision:1},personalTasks:[{text:'local only'}]}));f.save();
+ const status={authorityId,revision:2,rowCount:2,accountCount:1};
+ const client={status:async()=>status,pull:async()=>snapshot};
+ return {...f,status,client,options:{...f.session,client}};
+}
+test('remote refresh commits a complete newer revision without echoing remote changes into queue',async()=>{
+ const f=refreshFixture(),prior=f.read();
+ assert.deepEqual(await runFinanceRefresh(f.options),{status:'refreshed',revision:2});
+ assert.deepEqual(f.saved().expenseEntries,snapshot.rows);assert.deepEqual(f.saved().accounts,snapshot.accounts);
+ assert.deepEqual(f.saved().personalTasks,prior.personalTasks);assert.deepEqual(f.saved().financeOutbox,prior.financeOutbox);
+ assert.equal(f.saved().financeSync.revision,2);assert.equal(prior.expenseEntries[0].amount,12);
+ assert.deepEqual(f.events,['verify','verify','commit']);
+});
+test('unchanged revision avoids downloading financial records',async()=>{
+ const f=refreshFixture();
+ const result=await runFinanceRefresh({...f.options,client:{status:async()=>({authorityId,revision:1,rowCount:1,accountCount:0}),pull:async()=>assert.fail('no pull required')}});
+ assert.deepEqual(result,{status:'unchanged',revision:1});assert.deepEqual(f.events,['verify']);
+});
+test('pending, prepared, malformed or currency-review workspace blocks refresh before network',async()=>{
+ for(const patch of [{financeOutbox:fixture().read().financeOutbox},{financeOutbox:{version:9}},{currencyReviewRequired:true},{currency:'USD'},{financeSync:{version:1,authorityId,revision:1,prepared:{}}}]){
+  const f=refreshFixture();f.edit(old=>({...old,...patch}));f.save();
+  await assert.rejects(runFinanceRefresh({...f.options,client:{status:async()=>assert.fail('no network'),pull:async()=>assert.fail('no network')}}));
+  assert.ok(!f.events.includes('commit'));
+ }
+});
+test('remote deletion, duplicate IDs and orphan account links are blocked without replacing local rows',()=>{
+ const f=refreshFixture(),old=f.read();
+ for(const remote of [{...snapshot,rows:[snapshot.rows[1]]},{...snapshot,rows:[row,row]},{...snapshot,rows:[{...row,debtAccountId:'absent'}]},{...snapshot,authorityId:'b'.repeat(32)},{...snapshot,revision:1}]){
+  assert.throws(()=>prepareFinanceRefresh(old,remote));
+ }
+ assert.equal(f.read(),old);
+});
+test('server revision race and local edit during pull do not commit a partial refresh',async()=>{
+ const f=refreshFixture(),old=f.read();let calls=0;
+ await assert.rejects(runFinanceRefresh({...f.options,client:{...f.client,status:async()=>({...f.status,revision:++calls===1?2:3})}}));
+ assert.equal(f.saved(),old);
+ await assert.rejects(runFinanceRefresh({...f.options,client:{...f.client,pull:async()=>{f.edit(x=>({...x,personalTasks:[{text:'new edit'}]}));f.save();return snapshot;}}}));
+ assert.equal(f.saved().personalTasks[0].text,'new edit');assert.equal(f.saved().financeSync.revision,1);
+});
+test('transport errors, locked vault and failed durable save cannot report refresh success',async()=>{
+ const f=refreshFixture(),old=f.saved();
+ await assert.rejects(runFinanceRefresh({...f.options,client:{...f.client,pull:async()=>{throw Error('lost');}}}),/lost/);
+ await assert.rejects(runFinanceRefresh({...f.options,commit:async()=>{throw Error('save failed');}}),/save failed/);
+ await assert.rejects(runFinanceRefresh({...f.options,client:{...f.client,pull:async()=>{f.close();return snapshot;}}}));
+ assert.equal(f.saved(),old);
+});
