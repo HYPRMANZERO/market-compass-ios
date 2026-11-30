@@ -94,3 +94,33 @@ test('enrollment binding rejects concurrent workspace replacement and locked ses
  let active=true;
  await assert.rejects(checkEnrollmentVaultBinding({...options,isActive:()=>active,read:async()=>{active=false;return record;}}));
 });
+
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {checkSignedEnrollmentBinding} from '../artifacts/market-compass/src/lib/financeEnrollmentHandoff.ts';
+async function signedBindingFixture(){
+ const {options}=await bindingFixture();
+ const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ const spki=publicKey.export({type:'spki',format:'der'}),trustedSpki=Uint8Array.from(spki).buffer;
+ const trustedFingerprint=createHash('sha256').update(spki).digest('hex'),credential='S'.repeat(64),now=1796025600000;
+ const payload={schema:'finance-enrollment-handoff-v1',keyFingerprint:trustedFingerprint,recipientHash:createHash('sha256').update(credential).digest('hex'),issuedAt:now-1000,expiresAt:now+10000,evidence:options.evidence};
+ const envelopeFor=p=>{const text=JSON.stringify(p);return {payload:text,signature:sign('sha256',Buffer.from(text),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url')};};
+ return {payload,envelopeFor,options:{...options,envelope:envelopeFor(payload),trustedSpki,trustedFingerprint,credential,clock:()=>now}};
+}
+test('browser accepts Node P-256 signed exact enrollment evidence with independently pinned SPKI',async()=>{
+ const {options}=await signedBindingFixture();
+ assert.equal((await checkSignedEnrollmentBinding(options)).status,'matched-read-only');
+ await assert.rejects(checkSignedEnrollmentBinding({...options,credential:'T'.repeat(64)}));
+ await assert.rejects(checkSignedEnrollmentBinding({...options,trustedFingerprint:'0'.repeat(64)}));
+ const other=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).publicKey.export({type:'spki',format:'der'});
+ await assert.rejects(checkSignedEnrollmentBinding({...options,trustedSpki:Uint8Array.from(other).buffer,trustedFingerprint:createHash('sha256').update(other).digest('hex')}));
+ const changed={...options.envelope,payload:options.envelope.payload.replace(options.evidence.sourceDigest,'0'.repeat(64))};
+ await assert.rejects(checkSignedEnrollmentBinding({...options,envelope:changed}));
+});
+test('signed handoff rejects expiry, future issue, excessive lifetime and session expiry during reads',async()=>{
+ const {payload,envelopeFor,options}=await signedBindingFixture();
+ await assert.rejects(checkSignedEnrollmentBinding({...options,clock:()=>payload.expiresAt}));
+ await assert.rejects(checkSignedEnrollmentBinding({...options,clock:()=>payload.issuedAt-1}));
+ await assert.rejects(checkSignedEnrollmentBinding({...options,envelope:envelopeFor({...payload,expiresAt:payload.issuedAt+900001})}));
+ let now=options.clock();
+ await assert.rejects(checkSignedEnrollmentBinding({...options,clock:()=>now,read:async()=>{const record=await options.read();now=payload.expiresAt;return record;}}));
+});
