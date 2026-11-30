@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {currentAssistantEdition} from '@/lib/assistantEdition';
 import {fetchGlobalDeployment,GLOBAL_STATUS_INTERVAL_MS,type GlobalDeployment} from '@/lib/globalDeploymentStatus';
-export default function GlobalDeploymentTracker(){
+export function useGlobalDeploymentStatus(){
  const [status,setStatus]=useState<GlobalDeployment|null>(null);
  useEffect(()=>{
   if(!import.meta.env.PROD)return;
@@ -17,6 +17,9 @@ export default function GlobalDeploymentTracker(){
   window.addEventListener('online',check);document.addEventListener('visibilitychange',check);
   return()=>{disposed=true;clearInterval(interval);window.removeEventListener('online',check);document.removeEventListener('visibilitychange',check);};
  },[]);
+ return status;
+}
+export default function GlobalDeploymentTracker({status}:{status:GlobalDeployment|null}){
  const label=status?.state==='published'?'Published':status?.state==='running'?'In progress':status?.state==='queued'?'Queued':status?.state==='failed'?'Failed':status?.state==='cancelled'?'Cancelled':'Unknown';
  return <section aria-label="Global deployment status" aria-live="polite" className="rounded-2xl border border-border bg-card p-4 space-y-2">
   <div className="flex flex-wrap justify-between gap-2 text-sm font-bold"><span>Global deployment</span><span>{label}</span></div>
