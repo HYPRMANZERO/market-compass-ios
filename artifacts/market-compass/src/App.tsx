@@ -279,6 +279,17 @@ function useWorkspaceVault() {
       return true;
     } catch (e) { setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`); return false; }
   };
+  // Export and lock must refer to the same fully saved state, including
+  // edits that may arrive while the native share sheet is open.
+  const exportAndLock=async()=>{
+    const local=currentWorkspace.current,epoch=sessionEpoch.current,record=committedRecord.current;
+    if(!record||committedWorkspace.current!==local||financeActionRunning.current||!sameVaultRecord(lastRecord,record))return;
+    if(!await exportBackup())return;
+    if(sessionEpoch.current!==epoch||currentWorkspace.current!==local||committedWorkspace.current!==local||!sameVaultRecord(record,committedRecord.current)||financeActionRunning.current){
+      setBackupMessage('Workspace changed during export. Save a fresh backup before locking.');return;
+    }
+    lock();
+  };
   const importBackup = async (file: File, entered: string) => {
     stopFinanceAuto();setError('');
     try {
@@ -378,7 +389,7 @@ function useWorkspaceVault() {
     financeScheduler.current=scheduler;scheduler.start();
   };
   const retryFinanceAuto=()=>financeScheduler.current?.retry();
-  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,enrollLockedFinance,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  return { data, setData, enrollFinance, sendFinanceBatch, startFinanceAuto,stopFinanceAuto,retryFinanceAuto,autoFinanceState,applyFinanceDeletion,enrollLockedFinance,password, initializing, hasVault, hasLegacy, error, savedAt, saving, saveFailed, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, exportAndLock, importBackup };
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -1636,7 +1647,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <button type="button" disabled={vault.saving || !vault.savedAt} onClick={() => { void vault.exportBackup(); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground disabled:opacity-40">
           <ShieldCheck size={16}/> Export encrypted backup
         </button>
-        <button type="button" disabled={vault.saving || vault.saveFailed || !vault.savedAt} onClick={() => { void vault.exportBackup().then(saved => { if (saved) vault.lock(); }); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
+        <button type="button" disabled={vault.saving || vault.saveFailed || !vault.savedAt} onClick={() => { void vault.exportAndLock(); }} className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 text-[12px] font-semibold disabled:opacity-40">Backup &amp; lock app</button>
       </div>
       <button type="button" onClick={() => setDailyOpen(value => !value)} className="flex min-h-11 w-full items-center justify-between rounded-xl border border-border bg-background px-3 text-[12px] font-semibold">
         <span>Daily backup settings</span><ChevronDown size={17} className={dailyOpen ? 'rotate-180' : ''}/>
