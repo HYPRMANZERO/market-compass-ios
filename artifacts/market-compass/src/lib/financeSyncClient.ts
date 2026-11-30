@@ -1,0 +1,92 @@
+/** Private v2 transport foundation. No enrollment, automatic upload or
+ * journal deletion. Caller must persist exact prepared operation BEFORE send.
+ * Only the existing owner-approved primary is a financial authority. */
+import type {FinanceChange,FinanceOutbox} from './financeOutbox.ts';
+export const PERSONAL_SYNC_ORIGIN='https://hyprmanzero.github.io';
+export const PRIMARY_SYNC_ORIGIN='https://hyprbox.taila14c4b.ts.net';
+export const FINANCE_SYNC_ORIGIN='https://concrete-sharper-depict.ngrok-free.dev';
+const ID=/^[a-f0-9]{32}$/,TOKEN=/^[A-Za-z0-9_-]{64,128}$/;
+const MAX_REQUEST=32*1024,MAX_REPLY=256*1024;
+const size=(s:string)=>new TextEncoder().encode(s).byteLength;
+const revision=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
+const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+export function ledgerEndpoint(edition:'personal'|'finance',pageOrigin:string){
+ if(edition==='personal'&&pageOrigin===PERSONAL_SYNC_ORIGIN)return PRIMARY_SYNC_ORIGIN+'/api/personal/ledger/sync';
+ if(edition==='finance'&&pageOrigin===FINANCE_SYNC_ORIGIN)return FINANCE_SYNC_ORIGIN+'/api/ledger/sync';
+ throw Error('Unapproved synchronization origin.');
+}
+export type PreparedFinanceMutation={authorityId:string;baseRevision:number;operationId:string;body:string};
+export function prepareFinanceMutation(journal:FinanceOutbox,authorityId:string,baseRevision:number):PreparedFinanceMutation|null{
+ if(!ID.test(authorityId)||!revision(baseRevision)||journal.version!==1||journal.needsReconciliation||!Array.isArray(journal.changes))throw Error('Finance reconciliation required.');
+ const change=journal.changes[0];
+ if(!change)return null;
+ if(typeof change.id!=='string'||!change.id||change.currencyBefore!=='ZAR'||change.currencyAfter!=='ZAR'||!Array.isArray(change.ledger)||!Array.isArray(change.accounts))throw Error('Finance reconciliation required.');
+ const count=change.ledger.length+change.accounts.length;
+ if(count<1||count>30)throw Error('Review batch size before synchronization.');
+ const body=JSON.stringify({op:'mutate-v2',input:{authorityId,baseRevision,change}});
+ if(size(body)>MAX_REQUEST)throw Error('Review batch size before synchronization.');
+ return {authorityId,baseRevision,operationId:change.id,body};
+}
+function checkPrepared(prepared:PreparedFinanceMutation){
+ if(!ID.test(prepared.authorityId)||!revision(prepared.baseRevision)||typeof prepared.body!=='string'||size(prepared.body)>MAX_REQUEST)throw Error('Invalid persisted operation.');
+ const parsed=JSON.parse(prepared.body);
+ if(parsed?.op!=='mutate-v2'||parsed.input?.authorityId!==prepared.authorityId||parsed.input?.baseRevision!==prepared.baseRevision||parsed.input?.change?.id!==prepared.operationId)throw Error('Invalid persisted operation.');
+ const expected=prepareFinanceMutation({version:1,needsReconciliation:false,changes:[parsed.input.change as FinanceChange]},prepared.authorityId,prepared.baseRevision);
+ if(!expected||expected.body!==prepared.body)throw Error('Invalid persisted operation.');
+ return parsed.input.change.ledger.length+parsed.input.change.accounts.length;
+}
+async function readReply(response:Response){
+ if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')??'')||!response.body)throw Error('Unexpected finance response.');
+ const length=response.headers.get('content-length');
+ if(length!==null&&(!/^\d{1,9}$/.test(length)||Number(length)>MAX_REPLY)){await response.body.cancel();throw Error('Unexpected finance response.');}
+ const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let total=0,text='';
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   total+=value.byteLength;if(total>MAX_REPLY){await reader.cancel();throw Error('Unexpected finance response.');}
+   text+=decoder.decode(value,{stream:true});
+  }
+  const result:unknown=JSON.parse(text+decoder.decode());
+  if(!object(result)||typeof result.ok!=='boolean')throw Error('Unexpected finance response.');
+  return result;
+ }finally{reader.releaseLock();}
+}
+export type SyncReceipt={operationId:string;authorityId:string;revision:number;count:number;status:'committed'|'replayed'};
+export function createFinanceSyncClient({edition,pageOrigin,credential,fetchImpl=fetch}:{
+ edition:'personal'|'finance';pageOrigin:string;credential:string;fetchImpl?:typeof fetch;
+}){
+ const endpoint=ledgerEndpoint(edition,pageOrigin);
+ if(typeof credential!=='string'||!TOKEN.test(credential))throw Error('Ledger enrollment required.');
+ async function request(body:string){
+  if(size(body)>MAX_REQUEST)throw Error('Review batch size before synchronization.');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+  try{
+   const response=await fetchImpl(endpoint,{method:'POST',mode:'cors',credentials:edition==='finance'?'same-origin':'omit',
+    redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal,
+    headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},body});
+   if(response.redirected)throw Error('Unexpected finance response.');
+   if(response.status===401||response.status===403){await response.body?.cancel();throw Error('Ledger authorization required.');}
+   if(response.status!==200&&response.status!==409){await response.body?.cancel();throw Error('Ledger unavailable; keep pending changes.');}
+   const result=await readReply(response);
+   if(result.ok!==(response.status===200))throw Error('Unexpected finance response.');
+   if(response.status===409)throw Error('Finance reconciliation required; keep pending changes.');
+   return result;
+  }finally{clearTimeout(timer);}
+ }
+ return {
+  async status(){
+   const r=await request(JSON.stringify({op:'status-v2'}));
+   if(r.status!=='ready'||r.protocol!==2||typeof r.authorityId!=='string'||!ID.test(r.authorityId)||!revision(r.revision)||!revision(r.rowCount)||r.rowCount>10000||!revision(r.accountCount)||r.accountCount>200)throw Error('Unexpected finance authority status.');
+   return {authorityId:r.authorityId,revision:r.revision,rowCount:r.rowCount,accountCount:r.accountCount};
+  },
+  /** A timeout or conflict must keep the exact persisted body, not regenerate
+   * a new ID or base revision. Receipt is evidence, not a local commit. */
+  async send(prepared:PreparedFinanceMutation):Promise<SyncReceipt>{
+   const count=checkPrepared(prepared);
+   const r=await request(prepared.body);
+   if((r.status!=='committed'&&r.status!=='replayed')||r.authorityId!==prepared.authorityId||r.revision!==prepared.baseRevision+1||r.count!==count)throw Error('Unverified finance acknowledgement; keep pending changes.');
+   return {operationId:prepared.operationId,authorityId:prepared.authorityId,revision:r.revision as number,count,status:r.status};
+  }
+ };
+}
