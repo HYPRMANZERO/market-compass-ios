@@ -1,72 +1,117 @@
-import { useEffect, useState } from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {Compass,ShieldCheck,RefreshCw} from 'lucide-react';
 import {shouldCheckPwaOnResume} from '@/lib/pwaResumeUpdate';
+import {currentAssistantEdition} from '@/lib/assistantEdition';
 
-/**
- * Announce a new offline PWA shell only after an already-controlled page
- * receives a different service worker. The owner chooses when to reload.
- * Never clear caches, IndexedDB or an unlocked financial workspace here.
- */
-export default function PwaUpdateNotice() {
-  const [updateAvailable,setUpdateAvailable] = useState(false);
-
-  useEffect(() => {
-    if (!import.meta.env.PROD || typeof navigator === 'undefined' ||
-        !('serviceWorker' in navigator)) return;
-    let hadController = Boolean(navigator.serviceWorker.controller);
-    const controllerChanged = () => {
-      if (hadController) setUpdateAvailable(true);
-      hadController = true;
-    };
-    navigator.serviceWorker.addEventListener('controllerchange',controllerChanged);
-
-    // Installed iOS PWAs can remain suspended for hours without a page load.
-    // A foreground event checks one tiny service worker script, never bank
-    // data, market quotes or the encrypted vault. No background timer/polling.
-    let lastUpdateCheck = 0;
-    const checkOnResume = () => {
-      const now = Date.now();
-      if (!shouldCheckPwaOnResume(lastUpdateCheck,now,
-        document.visibilityState === 'visible',navigator.onLine)) return;
-      lastUpdateCheck = now;
-      navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL)
-        .then(registration => registration?.update())
-        .catch(() => {
-          // Offline, captive portal or transient Pages failure: keep the
-          // existing cached shell and retry on the next foreground session.
-          lastUpdateCheck = 0;
-        });
-    };
-    window.addEventListener('pageshow',checkOnResume);
-    document.addEventListener('visibilitychange',checkOnResume);
-    window.addEventListener('online',checkOnResume);
-    return () => {
-      navigator.serviceWorker.removeEventListener('controllerchange',controllerChanged);
-      window.removeEventListener('pageshow',checkOnResume);
-      document.removeEventListener('visibilitychange',checkOnResume);
-      window.removeEventListener('online',checkOnResume);
-    };
-  },[]);
-
-  if (!updateAvailable) return null;
-  return (
-    <aside role="status" aria-live="polite"
-      className="fixed bottom-[calc(96px+env(safe-area-inset-bottom))] left-3 right-3 z-[100] mx-auto max-w-lg rounded-2xl border border-border bg-card p-4 text-foreground shadow-xl sm:bottom-5"
-      data-testid="compass-update-available">
-      <p className="text-[13px] font-bold">Compass update available</p>
-      <p className="mt-1 text-[12px] leading-5 text-muted-foreground">
-        Save your current work before refreshing. Your encrypted vault and
-        imported documents will not be cleared.
-      </p>
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={() => setUpdateAvailable(false)}
-          className="min-h-11 rounded-xl border border-border px-4 text-[12px] font-semibold">
-          Later
-        </button>
-        <button type="button" onClick={() => window.location.reload()}
-          className="min-h-11 rounded-xl bg-primary px-4 text-[12px] font-semibold text-primary-foreground">
-          Refresh app
-        </button>
-      </div>
-    </aside>
-  );
+type Phase='downloading'|'verifying'|'waiting'|'activating'|'active'|'failed';
+type Progress={type:'MC_UPDATE_STATUS';build:string;phase:Phase;done:number;total:number};
+const MARKER='mc-update-target-v1',BUILD=/^[a-f0-9]{16}$/;
+const phases:Phase[]=['downloading','verifying','waiting','activating','active','failed'];
+const stages=['Downloading app files','Verifying downloaded files','Waiting for safe activation','Activating the new version','Opening and verifying the new build'];
+const valid=(x:unknown):x is Progress=>{
+ const p=x as Progress;
+ return !!p&&p.type==='MC_UPDATE_STATUS'&&BUILD.test(p.build)&&phases.includes(p.phase)&&Number.isSafeInteger(p.done)&&Number.isSafeInteger(p.total)&&p.done>=0&&p.total>=p.done&&p.total<=20000;
+};
+function ask(worker:ServiceWorker,message:unknown):Promise<unknown>{
+ return new Promise((resolve,reject)=>{
+  const channel=new MessageChannel(),timer=window.setTimeout(()=>{channel.port1.close();reject(Error('Update response unavailable'));},5000);
+  channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data);};
+  try{worker.postMessage(message,[channel.port2]);}catch(e){clearTimeout(timer);channel.port1.close();reject(e);}
+ });
+}
+function pendingTarget(){try{const id=sessionStorage.getItem(MARKER);return id&&BUILD.test(id)?id:null;}catch{return null;}}
+export default function PwaUpdateNotice({locked,canApply=()=>false}:{locked:boolean;canApply?:()=>boolean}){
+ const [progress,setProgress]=useState<Progress|null>(null),[applying,setApplying]=useState(false),[error,setError]=useState(''),[dismissed,setDismissed]=useState(false);
+ const [target,setTarget]=useState(pendingTarget);
+ const registration=useRef<ServiceWorkerRegistration|null>(null),activeTarget=useRef<string|null>(null),applyBusy=useRef(false);
+ const gate=useRef({locked,canApply});gate.current={locked,canApply};
+ useEffect(()=>{
+  if(!import.meta.env.PROD||!('serviceWorker' in navigator))return;
+  const sw=navigator.serviceWorker;let disposed=false,last=0,hadController=!!sw.controller;
+  const observed=new Map<ServiceWorker,()=>void>();
+  const receive=(data:unknown)=>{if(!disposed&&valid(data)){setProgress(data);if(data.phase==='failed'){setError('The update could not be prepared. Your existing app remains available.');applyBusy.current=false;setApplying(false);}}};
+  const read=(worker:ServiceWorker|null)=>{if(worker)void ask(worker,{type:'MC_UPDATE_STATUS_REQUEST'}).then(receive).catch(()=>{});};
+  const watch=(worker:ServiceWorker|null)=>{
+   if(!worker||observed.has(worker))return;
+   const change=()=>{
+    if(disposed)return;
+    if(worker.state==='redundant'){setError('Update interrupted. Your current app remains available.');setApplying(false);applyBusy.current=false;}
+    else read(worker);
+   };
+   worker.addEventListener('statechange',change);observed.set(worker,change);change();
+  };
+  let reg:ServiceWorkerRegistration|undefined;
+  const updateFound=()=>{if(!reg)return;if(reg.active||hadController){setDismissed(false);watch(reg.installing);}};
+  const connect=async()=>{const next=await sw.getRegistration(import.meta.env.BASE_URL);if(disposed||!next)return;
+   if(reg!==next){reg?.removeEventListener('updatefound',updateFound);reg=next;registration.current=next;reg.addEventListener('updatefound',updateFound);}
+   if(reg.waiting)watch(reg.waiting);if(reg.active&&reg.installing)watch(reg.installing);
+  };
+  const message=(e:MessageEvent)=>{
+   if(!reg||![reg.installing,reg.waiting,reg.active,sw.controller].includes(e.source as ServiceWorker))return;
+   if(valid(e.data)&&(hadController||reg.active)&&e.data.phase!=='active')receive(e.data);
+  };
+  const controllerChanged=()=>{
+   const worker=sw.controller,expected=activeTarget.current;
+   if(expected&&worker){void ask(worker,{type:'MC_UPDATE_STATUS_REQUEST'}).then(result=>{
+    if(!valid(result)||result.build!==expected)throw Error('Unexpected build');
+    if(!gate.current.locked||!gate.current.canApply())throw Error('Workspace no longer ready');
+    // Only the initiating locked tab reloads. Other tabs never reload themselves.
+    window.location.reload();
+   }).catch(()=>{setError('Activation needs review. Close other Compass windows and reopen after protecting your work.');setApplying(false);applyBusy.current=false;});}
+   else if(hadController&&worker){read(worker);setDismissed(false);}
+   hadController=true;
+  };
+  const check=()=>{void connect().then(()=>{
+   const now=Date.now();if(!registration.current||!shouldCheckPwaOnResume(last,now,document.visibilityState==='visible',navigator.onLine))return;
+   last=now;void registration.current.update().catch(()=>{last=0;});
+  }).catch(()=>{});};
+  sw.addEventListener('message',message);sw.addEventListener('controllerchange',controllerChanged);
+  window.addEventListener('load',check);window.addEventListener('pageshow',check);window.addEventListener('online',check);document.addEventListener('visibilitychange',check);
+  check();void sw.ready.then(()=>{if(!disposed)check();});
+  return()=>{disposed=true;reg?.removeEventListener('updatefound',updateFound);for(const [worker,fn] of observed)worker.removeEventListener('statechange',fn);sw.removeEventListener('message',message);sw.removeEventListener('controllerchange',controllerChanged);window.removeEventListener('load',check);window.removeEventListener('pageshow',check);window.removeEventListener('online',check);document.removeEventListener('visibilitychange',check);};
+ },[]);
+ useEffect(()=>{
+  if(!target)return;let disposed=false;
+  const finish=async()=>{try{
+   const worker=navigator.serviceWorker.controller;if(!worker)throw Error('Controller missing');
+   const result=await ask(worker,{type:'MC_UPDATE_STATUS_REQUEST'});
+   if(!valid(result)||result.build!==target||document.querySelector('meta[name="mc-build"]')?.getAttribute('content')!==target)throw Error('Build identity mismatch');
+   if(!disposed){sessionStorage.removeItem(MARKER);setTarget(null);setProgress(null);}
+  }catch{if(!disposed)setError('The new build could not be verified. Continue without clearing your vault, or reopen Compass when online.');}};
+  void finish();return()=>{disposed=true;};
+ },[target]);
+ async function apply(){
+  if(applyBusy.current||!locked||!canApply()||!progress||progress.phase!=='waiting')return;
+  const worker=registration.current?.waiting;if(!worker)return;
+  applyBusy.current=true;setApplying(true);setError('');
+  try{
+   const status=await ask(worker,{type:'MC_UPDATE_STATUS_REQUEST'});
+   if(!valid(status)||status.build!==progress.build||!gate.current.locked||!gate.current.canApply())throw Error('Update changed');
+   sessionStorage.setItem(MARKER,status.build);activeTarget.current=status.build;
+   const response=await ask(worker,{type:'MC_UPDATE_APPLY',build:status.build}) as {ok?:boolean;reason?:string};
+   if(!response?.ok)throw Error('Close other Compass windows before applying this update.');
+  }catch(e){activeTarget.current=null;try{sessionStorage.removeItem(MARKER);}catch{}setError(e instanceof Error?e.message:'Update unavailable');setApplying(false);applyBusy.current=false;}
+ }
+ if(!target&&(!progress||dismissed)&&!error)return null;
+ const index=target?4:progress?.phase==='downloading'?0:progress?.phase==='verifying'?1:progress?.phase==='waiting'?2:progress?.phase==='activating'?3:4;
+ const full=locked&&(applying||!!target||!!progress&&!dismissed&&canApply());
+ const title=error?'Compass update needs attention':target?'Verifying Compass update':progress?.phase==='waiting'?'Compass update ready':'Compass is updating';
+ const close=()=>{setDismissed(true);setError('');if(target){try{sessionStorage.removeItem(MARKER);}catch{}setTarget(null);}};
+ if(!full)return <aside role="status" data-testid="compass-update-available" className="fixed bottom-[calc(96px+env(safe-area-inset-bottom))] left-3 right-3 z-[100] mx-auto max-w-lg rounded-2xl border border-border bg-card p-4 text-foreground shadow-xl">
+ <p className="text-sm font-bold">{title}</p><p className="mt-1 text-xs">{error||stages[index]}. {locked?'Clear the password field to open the update screen.':'Save your work, export a backup and lock Compass to apply safely.'}</p>
+ <button type="button" onClick={close} className="mt-2 min-h-11 rounded-xl border border-border px-4 text-xs font-semibold">Later</button></aside>;
+ return <section role="dialog" aria-modal="true" aria-label="Compass update tracker" data-testid="compass-update-tracker" className="fixed inset-0 z-[1000] overflow-y-auto overscroll-contain bg-background text-foreground px-4 pt-[calc(18px+env(safe-area-inset-top))] pb-[calc(20px+env(safe-area-inset-bottom))]">
+ <div className="mx-auto max-w-lg space-y-5">
+ <header className="flex items-center gap-3 border-b border-border pb-4 font-bold"><Compass size={32} className="text-primary"/>{currentAssistantEdition()==='finance'?'Compass Financial Advisor':'Market Compass'}</header>
+ <div className="text-center space-y-3"><div className="mx-auto grid h-28 w-28 place-items-center rounded-full border-4 border-primary/30 text-primary"><RefreshCw size={50}/></div><h1 className="text-2xl font-extrabold">{title}</h1><p className="text-sm leading-6 text-muted-foreground">{error||'The new app version is prepared separately from your workspace. Keep Compass open while applying the update.'}</p></div>
+ <div className="rounded-3xl border border-border bg-card p-5 text-center space-y-2"><ShieldCheck size={32} className="mx-auto text-primary"/><h2 className="font-bold">Your encrypted workspace stays separate</h2><p className="text-sm text-muted-foreground">This update changes app files only. It does not clear your saved financial records or IndexedDB.</p></div>
+ <div aria-live="polite" className="rounded-3xl border border-border bg-card p-5 space-y-4">
+ <div className="flex justify-between gap-2 text-sm font-bold"><span>Live update tracker</span><span>Step {index+1} of {stages.length}</span></div>
+ <div className="flex gap-1.5" aria-label={'Step '+(index+1)+' of '+stages.length}>{stages.map((step,i)=><span key={step} className={'h-2 flex-1 rounded-full '+(i<=index?'bg-primary':'bg-muted')}/>)}</div>
+ <p className="text-sm"><strong>Now:</strong> {stages[index]}</p>{index<4&&<p className="text-sm text-muted-foreground">Next: {stages[index+1]}</p>}
+ {progress&&progress.total>0&&<p className="text-xs text-muted-foreground">{progress.done} of {progress.total} static files cached</p>}
+ {!applying&&!target&&progress?.phase==='waiting'&&<button type="button" disabled={!canApply()} onClick={()=>void apply()} className="min-h-12 w-full rounded-xl bg-primary text-primary-foreground font-semibold">Apply update</button>}
+ {(!applying&&!target||error)&&<button type="button" onClick={close} className="min-h-11 w-full rounded-xl border border-border font-semibold">Continue without updating</button>}
+ </div><p className="rounded-2xl bg-muted p-4 text-center text-xs">No estimated percentage. Progress follows actual service-worker events.</p>
+ </div></section>;
 }
