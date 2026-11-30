@@ -218,3 +218,46 @@ test('transport blocks inactive requests and marks only temporary transport resp
  const offline=createFinanceSyncClient({...options,fetchImpl:async()=>{throw new TypeError('network')}});
  await assert.rejects(offline.status(),FinanceTemporaryTransportError);
 });
+
+import {previewRemoteDeletion,prepareReviewedDeletion,runReviewedDeletion} from '../artifacts/market-compass/src/lib/financeDeletionReview.ts';
+function deletionFixture(){
+ const f=refreshFixture();
+ f.edit(old=>({...old,accounts:[remoteAccount],expenseEntries:[{...row,debtAccountId:remoteAccount.id}],localFinanceDocuments:[{id:'synthetic-doc'}]}));f.save();
+ const remote={authorityId,revision:2,rows:[{...row,id:'r2'}],accounts:[]};
+ const status={authorityId,revision:2,rowCount:1,accountCount:0};
+ return {...f,remote,status,client:{status:async()=>status,pull:async()=>remote}};
+}
+test('deletion preview identifies removed records and linked rows without guessing document relationships',async()=>{
+ const f=deletionFixture(),old=f.read(),review=await previewRemoteDeletion(old,f.remote);
+ assert.equal(review.removedRows.length,1);assert.equal(review.removedAccounts.length,1);assert.equal(review.formerlyLinkedRows.length,1);
+ assert.equal(review.documentReviewCount,1);assert.equal(review.canApprove,true);assert.equal(f.read(),old);
+ await assert.rejects(prepareReviewedDeletion(old,f.remote,{reviewDigest:review.reviewDigest,documentsReviewed:false}));
+});
+test('approved deletion atomically preserves original finance baseline and unrelated local data',async()=>{
+ const f=deletionFixture(),old=f.read(),review=await previewRemoteDeletion(old,f.remote);
+ const approval={reviewDigest:review.reviewDigest,documentsReviewed:true};
+ assert.deepEqual(await runReviewedDeletion({...f.session,client:f.client,approval}),{status:'reviewed-deletion-saved',revision:2});
+ const next=f.saved();assert.deepEqual(next.expenseEntries,f.remote.rows);assert.deepEqual(next.accounts,[]);
+ assert.deepEqual(next.financeDeletionRecovery[0].rows,old.expenseEntries);assert.deepEqual(next.financeDeletionRecovery[0].accounts,old.accounts);
+ assert.deepEqual(next.localFinanceDocuments,old.localFinanceDocuments);assert.deepEqual(next.personalTasks,old.personalTasks);assert.deepEqual(next.financeOutbox,old.financeOutbox);
+ await assert.rejects(runReviewedDeletion({...f.session,client:f.client,approval}));
+});
+test('deletion rejects orphan links, stale approvals, pending work and archive capacity',async()=>{
+ const f=deletionFixture(),old=f.read(),review=await previewRemoteDeletion(old,f.remote),approval={reviewDigest:review.reviewDigest,documentsReviewed:true};
+ const orphan={...f.remote,rows:[{...row,debtAccountId:remoteAccount.id}]};
+ assert.equal((await previewRemoteDeletion(old,orphan)).canApprove,false);
+ await assert.rejects(prepareReviewedDeletion(old,orphan,approval));
+ await assert.rejects(prepareReviewedDeletion({...old,personalTasks:[{text:'changed'}]},f.remote,approval));
+ await assert.rejects(prepareReviewedDeletion(old,{...f.remote,revision:3},approval));
+ await assert.rejects(previewRemoteDeletion({...old,financeOutbox:fixture().read().financeOutbox},f.remote));
+ assert.equal((await previewRemoteDeletion({...old,financeDeletionRecovery:Array(10).fill(review.archive)},f.remote)).canApprove,false);
+});
+test('reviewed deletion rejects changing remote revision, concurrent edits and failed save',async()=>{
+ const f=deletionFixture(),old=f.read(),review=await previewRemoteDeletion(old,f.remote),approval={reviewDigest:review.reviewDigest,documentsReviewed:true};
+ let calls=0;
+ await assert.rejects(runReviewedDeletion({...f.session,approval,client:{...f.client,status:async()=>({...f.status,revision:++calls===1?2:3})}}));
+ await assert.rejects(runReviewedDeletion({...f.session,approval,client:f.client,commit:async()=>{throw Error('save failed')}}),/save failed/);
+ assert.equal(f.saved(),old);
+ await assert.rejects(runReviewedDeletion({...f.session,approval,client:{...f.client,pull:async()=>{f.edit(x=>({...x,personalTasks:[]}));f.save();return f.remote;}}}));
+ assert.equal(f.saved().financeSync.revision,1);assert.equal(f.saved().financeDeletionRecovery,undefined);
+});
