@@ -5,9 +5,9 @@
 import type {ExpenseEntry} from './monthlyExpenses.ts';
 export type SyncAccount={id:string;name:string;balance:string;apr:string;minimumPayment:string};
 type Change<T>={id:string;before:T|null;after:T|null};
-export type FinanceChange={id:string;createdAt:string;ledger:Change<ExpenseEntry>[];accounts:Change<SyncAccount>[]};
+export type FinanceChange={id:string;createdAt:string;currencyBefore:string;currencyAfter:string;ledger:Change<ExpenseEntry>[];accounts:Change<SyncAccount>[]};
 export type FinanceOutbox={version:1;changes:FinanceChange[];needsReconciliation:boolean};
-export type FinanceWorkspace={expenseEntries:ExpenseEntry[];accounts:SyncAccount[];financeOutbox?:FinanceOutbox};
+export type FinanceWorkspace={expenseEntries:ExpenseEntry[];accounts:SyncAccount[];currency:string;financeOutbox?:FinanceOutbox};
 const MAX_CHANGES=1000,MAX_BYTES=2*1024*1024,MAX_RECORDS=10000;
 export const emptyFinanceOutbox=():FinanceOutbox=>({version:1,changes:[],needsReconciliation:false});
 function equal<T>(a:T,b:T){return JSON.stringify(a)===JSON.stringify(b);}
@@ -37,7 +37,8 @@ function validJournal(value:unknown):value is FinanceOutbox{
  const ids=new Set<string>();
  for(const batch of state.changes){
   if(!batch||typeof batch.id!=='string'||!batch.id||ids.has(batch.id)||!Number.isFinite(Date.parse(batch.createdAt))||
-    !Array.isArray(batch.ledger)||!Array.isArray(batch.accounts)||!batch.ledger.length&&!batch.accounts.length)return false;
+    !/^\p{Lu}{3}$/u.test(batch.currencyBefore)||!/^\p{Lu}{3}$/u.test(batch.currencyAfter)||
+    !Array.isArray(batch.ledger)||!Array.isArray(batch.accounts)||!batch.ledger.length&&!batch.accounts.length&&batch.currencyBefore===batch.currencyAfter)return false;
   ids.add(batch.id);
   for(const row of [...batch.ledger,...batch.accounts]){
    if(!row||typeof row.id!=='string'||!row.id||row.before===null&&row.after===null||
@@ -56,7 +57,7 @@ export function outboxStatus(value:unknown){
  * existing queue, and require explicit full reconciliation. Never evict jobs.
  */
 export function captureFinanceChange<T extends FinanceWorkspace>(before:T,after:T,id:string,createdAt:string):T{
- if(before===after||before.expenseEntries===after.expenseEntries&&before.accounts===after.accounts)return after;
+ if(before===after||before.expenseEntries===after.expenseEntries&&before.accounts===after.accounts&&before.currency===after.currency)return after;
  const state=before.financeOutbox===undefined?emptyFinanceOutbox():before.financeOutbox;
  // Do not overwrite a malformed/future-version journal. The local ledger is
  // still saved and the status panel asks for reconciliation.
@@ -66,10 +67,10 @@ export function captureFinanceChange<T extends FinanceWorkspace>(before:T,after:
  try{
   const ledger=differences(before.expenseEntries??[],after.expenseEntries??[]);
   const accounts=differences(before.accounts??[],after.accounts??[]);
-  if(!ledger.length&&!accounts.length)return {...after,financeOutbox:state};
+  if(!ledger.length&&!accounts.length&&before.currency===after.currency)return {...after,financeOutbox:state};
   if(!id||id.length>120||state.changes.some(c=>c.id===id)||!Number.isFinite(Date.parse(createdAt))||state.changes.length>=MAX_CHANGES)return reconcile();
   // Clone to ensure queued before/after evidence never aliases later UI edits.
-  const change=JSON.parse(JSON.stringify({id,createdAt,ledger,accounts})) as FinanceChange;
+  const change=JSON.parse(JSON.stringify({id,createdAt,currencyBefore:before.currency,currencyAfter:after.currency,ledger,accounts})) as FinanceChange;
   const queue:FinanceOutbox={version:1,changes:[...state.changes,change],needsReconciliation:false};
   if(new TextEncoder().encode(JSON.stringify(queue)).byteLength>MAX_BYTES)return reconcile();
   return {...after,financeOutbox:queue};
