@@ -7,6 +7,7 @@ import { ArrowRight, Plus, BrainCircuit, CircleHelp, LockKeyhole, Mic, MicOff, R
 import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compassCommands';
 import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
+import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
 import TransactionEntryReview from '@/components/TransactionEntryReview';
 import {interpretJarvisPersonalCommand,stripCompassWakeWord} from '@/lib/jarvisPersonalCommands';
 import { privateTailnetOrigin } from '@/lib/privateTailnetUrl';
@@ -83,9 +84,10 @@ type ConnectionStatus = 'not-configured' | 'paused' | 'checking' | 'connected' |
 type Props = {
   context: CompassCommandContext;
   recordingEntries:ExpenseEntry[];
+  recordingAccounts:BalanceAccount[];
   recordingRegion:string;
   recordingCurrency:string;
-  onRecordEntries:(entries:ExpenseEntry[])=>void;
+  onRecordEntries:(entries:ExpenseEntry[],balances:DebtBalanceProposal[])=>void;
   onNavigate: (path: string) => void;
   onImportDocuments?: () => void;
   settings: DesktopAiSettings;
@@ -109,7 +111,7 @@ const voiceAvailable = () => typeof window !== 'undefined' && 'speechSynthesis' 
 const explainError = (error: unknown) => error instanceof Error ? error.message : 'The private desktop is unreachable.';
 
 export default function VoiceAssistant({
-  context,recordingEntries,recordingRegion,recordingCurrency,onRecordEntries,onNavigate,onImportDocuments,settings,onSettingsChange,
+  context,recordingEntries,recordingAccounts,recordingRegion,recordingCurrency,onRecordEntries,onNavigate,onImportDocuments,settings,onSettingsChange,
   queuedReadOnlyQuestions,onQueueReadOnlyQuestion,onRemoveQueuedReadOnlyQuestion,auxiliaryPanel
 }: Props) {
   // Only an intent marker travels in the route; all figures remain in the
@@ -1052,7 +1054,7 @@ export default function VoiceAssistant({
           </section>}
 
         {recordingReview&&<TransactionEntryReview key={recordingReview.id} intake={recordingReview.intake}
-          currency={recordingCurrency} region={recordingRegion} existing={recordingEntries} onCommit={onRecordEntries}
+          currency={recordingCurrency} region={recordingRegion} existing={recordingEntries} accounts={recordingAccounts} onCommit={onRecordEntries}
           onCancel={()=>setRecordingReview(null)}/>}
         {busy && <div className="rounded-[16px] bg-muted/75 px-4 py-3 text-[12px]">{agentMode ? 'Checking approved read-only agent tools…' : 'Waiting for Compass…'}</div>}
         <div aria-hidden="true"/>
