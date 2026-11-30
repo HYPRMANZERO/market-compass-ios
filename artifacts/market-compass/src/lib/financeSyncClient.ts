@@ -1,7 +1,8 @@
 /** Private v2 transport foundation. No enrollment, automatic upload or
  * journal deletion. Caller must persist exact prepared operation BEFORE send.
  * Only the existing owner-approved primary is a financial authority. */
-import type {FinanceChange,FinanceOutbox} from './financeOutbox.ts';
+import type {FinanceChange,FinanceOutbox,SyncAccount} from './financeOutbox.ts';
+import {validateExpenseEntry,type ExpenseEntry} from './monthlyExpenses.ts';
 export const PERSONAL_SYNC_ORIGIN='https://hyprmanzero.github.io';
 export const PRIMARY_SYNC_ORIGIN='https://hyprbox.taila14c4b.ts.net';
 export const FINANCE_SYNC_ORIGIN='https://concrete-sharper-depict.ngrok-free.dev';
@@ -52,6 +53,21 @@ async function readReply(response:Response){
   return result;
  }finally{reader.releaseLock();}
 }
+export type FinanceSnapshot={authorityId:string;revision:number;rows:ExpenseEntry[];accounts:SyncAccount[]};
+function snapshotRow(value:unknown):ExpenseEntry{
+ if(!object(value)||Object.keys(value).some(k=>!['id','date','recordedAt','kind','category','description','paidVia','amount','currency','debtAccountId','accountLabel','remainingBalance','note'].includes(k)))throw Error('Invalid remote finance record.');
+ const row=value as ExpenseEntry;
+ validateExpenseEntry(row);
+ if(row.currency!=='ZAR'||!row.id||!Number.isFinite(Date.parse(row.recordedAt)))throw Error('Invalid remote finance record.');
+ return row;
+}
+function snapshotAccount(value:unknown):SyncAccount{
+ if(!object(value)||Object.keys(value).sort().join(',')!=='apr,balance,id,minimumPayment,name')throw Error('Invalid remote account.');
+ const a=value as SyncAccount;
+ if(typeof a.id!=='string'||!a.id||a.id.length>120||typeof a.name!=='string'||!a.name.trim()||a.name.length>100||
+ ![a.balance,a.apr,a.minimumPayment].every(v=>typeof v==='string'&&(v===''||/^\d{1,11}(?:\.\d{1,2})?$/.test(v))))throw Error('Invalid remote account.');
+ return a;
+}
 export type SyncReceipt={operationId:string;authorityId:string;revision:number;count:number;status:'committed'|'replayed'};
 export function createFinanceSyncClient({edition,pageOrigin,credential,fetchImpl=fetch}:{
  edition:'personal'|'finance';pageOrigin:string;credential:string;fetchImpl?:typeof fetch;
@@ -79,6 +95,27 @@ export function createFinanceSyncClient({edition,pageOrigin,credential,fetchImpl
    const r=await request(JSON.stringify({op:'status-v2'}));
    if(r.status!=='ready'||r.protocol!==2||typeof r.authorityId!=='string'||!ID.test(r.authorityId)||!revision(r.revision)||!revision(r.rowCount)||r.rowCount>10000||!revision(r.accountCount)||r.accountCount>200)throw Error('Unexpected finance authority status.');
    return {authorityId:r.authorityId,revision:r.revision,rowCount:r.rowCount,accountCount:r.accountCount};
+  },
+  async pull(expected:{authorityId:string;revision:number;rowCount:number;accountCount:number}):Promise<FinanceSnapshot>{
+   if(!ID.test(expected.authorityId)||!revision(expected.revision)||!revision(expected.rowCount)||expected.rowCount>10000||!revision(expected.accountCount)||expected.accountCount>200)throw Error('Invalid finance snapshot request.');
+   async function collection<T extends {id:string}>(name:'rows'|'accounts',count:number,validate:(v:unknown)=>T):Promise<T[]>{
+    const items:T[]=[],seen=new Set<string>();
+    let offset=0;
+    do{
+     const r=await request(JSON.stringify({op:'pull-v2',authorityId:expected.authorityId,revision:expected.revision,collection:name,offset}));
+     if(r.status!=='page-v2'||r.authorityId!==expected.authorityId||r.revision!==expected.revision||r.collection!==name||r.offset!==offset||
+      !Array.isArray(r.items)||r.items.length>50||offset+r.items.length>count)throw Error('Invalid remote finance page.');
+     for(const raw of r.items){const item=validate(raw);if(seen.has(item.id))throw Error('Repeated remote record.');seen.add(item.id);items.push(item);}
+     const end=offset+r.items.length;
+     if(r.nextOffset===null){if(end!==count)throw Error('Incomplete finance snapshot.');break;}
+     if(!r.items.length||r.nextOffset!==end||end>=count)throw Error('Invalid remote page offset.');
+     offset=end;
+    }while(true);
+    return items;
+   }
+   const rows=await collection('rows',expected.rowCount,snapshotRow);
+   const accounts=await collection('accounts',expected.accountCount,snapshotAccount);
+   return {authorityId:expected.authorityId,revision:expected.revision,rows,accounts};
   },
   /** A timeout or conflict must keep the exact persisted body, not regenerate
    * a new ID or base revision. Receipt is evidence, not a local commit. */
