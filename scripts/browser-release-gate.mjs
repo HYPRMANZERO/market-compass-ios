@@ -298,6 +298,14 @@ async function main(){
     await expectText(tab,'Encrypted vault & settings','synthetic vault created');
     console.log('PASS: isolated AES-GCM vault creation in actual browser');
 
+    const syncEnrollment=await tab.invoke(()=>{
+      const panel=document.querySelector('[aria-label="Private ledger enrollment review"]');
+      return {present:!!panel,credentialInput:!!panel?.querySelector('input[type="password"]'),notice:panel?.textContent.includes('approved installed editions')};
+    });
+    assert.deepEqual(syncEnrollment,{present:true,credentialInput:false,notice:true},'unapproved synthetic origin must not accept ledger credentials');
+    console.log('PASS: sync enrollment is visible but denies credential entry on unapproved origins');
+
+
     const ui=await tab.invoke(function(){
       const hero=document.querySelector('.mc-wallet-hero');
       const actions=document.querySelector('.mc-bs-quick-actions');
