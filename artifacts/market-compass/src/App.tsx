@@ -74,7 +74,7 @@ import {
   LoaderCircle, Menu, Plus, ReceiptText, Search, Share, ShieldCheck, Trash2, TrendingUp, Upload, WalletCards, X,
 } from 'lucide-react';
 import { Link, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
-import { encryptWorkspace, decryptWorkspace, readVault, writeVault, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
+import { encryptWorkspace, decryptWorkspace, readVault, compareAndSwapVault, sameVaultRecord, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
 import { backupDue, localDate, loadDailyBackupSettings, persistDailyBackupSettings, type DailyBackupSettings } from '@/lib/dailyBackup';
 
 const queryClient = new QueryClient();
@@ -124,6 +124,8 @@ function useWorkspaceVault() {
   passwordRef.current = password;
 
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
+  const committedRecord = useRef<EncryptedRecord|null>(null);
+  const sessionEpoch = useRef(0);
   const [generation, setGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
   const [enabled, setEnabled] = useState(false);
@@ -135,10 +137,14 @@ function useWorkspaceVault() {
   const unlock = async (entered: string) => {
     setError('');
     try {
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
       const stored = await readVault();
       if (!stored) throw new Error('There is no encrypted vault yet. Create one below.');
       const restored = await decryptWorkspace<WorkspaceData>(stored, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Vault contains an invalid workspace.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=stored;
       setEnabled(false); setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
       setSavedAt(stored.updatedAt); setLastRecord(stored); setGeneration((n) => n + 1);
       // The saved vault is authoritative. Never restore old plaintext over it.
@@ -150,20 +156,26 @@ function useWorkspaceVault() {
     if (entered.length < 12) { setError('Choose a password of at least 12 characters.'); return; }
     setError('');
     try {
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
       if (await readVault()) throw new Error('An existing vault must be unlocked or imported, not overwritten.');
       const initial = readLegacyWorkspace();
       const record = await encryptWorkspace(initial, entered);
-      await writeVault(record);
+      if(epoch!==sessionEpoch.current)return;
+      if(!await compareAndSwapVault(null,record))throw Error('A workspace already exists. Unlock it instead.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=record;
       setEnabled(false); setRestoredData(initial); setPassword(entered); setHasVault(true);
       setSavedAt(record.updatedAt); setLastRecord(record); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const lock = () => { setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
+  const lock = () => { sessionEpoch.current++; committedRecord.current=null; setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
   // Debounced, serialized saves. The active generation is invalidated on lock/unlock.
   useEffect(() => {
     if (!enabled || !password) return;
     let cancelled = false;
+    const epoch=sessionEpoch.current;
     setSaving(true);
     const t = window.setTimeout(async () => {
       try {
@@ -171,12 +183,14 @@ function useWorkspaceVault() {
         if (cancelled) return;
         // Serialize IndexedDB commits so an older auto-save cannot land after a newer one.
         const next = writeQueue.current.catch(() => {}).then(async () => {
-          if (cancelled) return;
-          await writeVault(record);
+          if (cancelled||epoch!==sessionEpoch.current) return;
+          const expected=committedRecord.current;
+          if(!expected||!await compareAndSwapVault(expected,record))throw Error('Another workspace writer changed the encrypted record. Changes were not saved; reconcile before continuing.');
+          if(epoch===sessionEpoch.current)committedRecord.current=record;
         });
         writeQueue.current = next;
         await next;
-        if (!cancelled) { setSavedAt(record.updatedAt); setLastRecord(record); setError(''); }
+        if (!cancelled&&epoch===sessionEpoch.current) { setSavedAt(record.updatedAt); setLastRecord(record); setError(''); }
       } catch (e) { if (!cancelled) setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Export a backup.`); }
       finally { if (!cancelled) setSaving(false); }
     }, 350);
@@ -195,29 +209,29 @@ function useWorkspaceVault() {
   useEffect(() => {
     if (!password) return;
     let disposed = false;
+    const epoch=sessionEpoch.current;
     const check = async () => {
       const settings = loadDailyBackupSettings();
       if (!backupDue(settings) || snapshotRunning.current || !passwordRef.current) return;
       snapshotRunning.current = true;
       try {
-        const snapshot = dataRef.current;
-        const record = await encryptWorkspace(snapshot, passwordRef.current);
-        if (disposed) return;
-        // Run behind pending auto-saves and serialize against future saves.
+        // Daily restore points are copies of the last committed ciphertext,
+        // never independent live-workspace writers. Serialize with auto-save.
+        let copied=false;
         const operation = writeQueue.current.catch(() => {}).then(async () => {
-          if (disposed) return;
-          await writeVault(record);
+          if (disposed||epoch!==sessionEpoch.current) return;
+          const record=committedRecord.current;
+          if(!record||!sameVaultRecord(record,await readVault()))throw Error('Workspace changed; reconcile before creating a backup.');
           await storeDailySnapshot(record, localDate());
+          copied=true;
         });
         writeQueue.current = operation;
         await operation;
-        if (disposed) return;
-        if (disposed) return;
+        if (disposed||!copied||epoch!==sessionEpoch.current) return;
         const updated = { ...settings, lastSnapshotDate: localDate() };
         persistDailyBackupSettings(updated); setBackupSettings(updated);
         setDailyBackupPending(true);
-        setBackupMessage('Daily encrypted backup prepared locally. Tap Save to Files to export it.');
-        setSavedAt(record.updatedAt); setLastRecord(record);
+        setBackupMessage('Daily encrypted backup of the last saved workspace prepared locally. Tap Save to Files to export it.');
       } catch (e) {
         if (!disposed) setError(`Scheduled backup failed: ${e instanceof Error ? e.message : String(e)}`);
       } finally { snapshotRunning.current = false; }
@@ -246,13 +260,19 @@ function useWorkspaceVault() {
   const importBackup = async (file: File, entered: string) => {
     setError('');
     try {
-      if (await readVault() && !window.confirm('Replace the existing local vault with this backup? Export your current vault first.')) return;
+      const epoch=++sessionEpoch.current;
+      await writeQueue.current.catch(()=>{});
+      const expected=await readVault();
+      if (expected && !window.confirm('Replace the existing local vault with this backup? Export your current vault first.')) return;
       if (file.size > 30 * 1024 * 1024) throw new Error('This backup exceeds the 30 MB import limit.');
       const incoming: unknown = JSON.parse(await file.text()); validateRecord(incoming);
       const restored = await decryptWorkspace<WorkspaceData>(incoming, entered);
       if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Backup is not a Market Compass workspace.');
       setEnabled(false);
-      await writeVault(incoming);
+      if(epoch!==sessionEpoch.current)return;
+      if(!await compareAndSwapVault(expected,incoming))throw Error('Workspace changed while restoring. No records replaced.');
+      if(epoch!==sessionEpoch.current)return;
+      committedRecord.current=incoming;
       setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
       setSavedAt(incoming.updatedAt); setLastRecord(incoming); setGeneration((n) => n + 1);
       localStorage.removeItem(STORE_KEY); setHasLegacy(false);
