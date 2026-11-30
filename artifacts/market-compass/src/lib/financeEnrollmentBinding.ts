@@ -57,6 +57,8 @@ export async function checkEnrollmentVaultBinding({evidence,snapshot,password,is
  const original=await read();
  active();if(!original)throw Error('Encrypted workspace unavailable.');
  validateRecord(original);
+ const expectedKeys=['version','kdf','iterations','cipher','compression','salt','iv','ciphertext','updatedAt',...(original.version===2?['originalBytes','packedBytes']:[])].sort().join(',');
+ if(Object.keys(original).sort().join(',')!==expectedKeys)fail();
  // The export format writes exactly JSON.stringify(record). Any new save,
  // re-encryption or reformatted source file requires a new owner review.
  const sourceDigest=await sha(original);
@@ -68,6 +70,6 @@ export async function checkEnrollmentVaultBinding({evidence,snapshot,password,is
  const baselineDigest=await enrollmentBaselineDigest(snapshot);
  if(baselineDigest!==evidence.baselineDigest)fail();
  active();const latest=await read();active();
- if(!sameVaultRecord(original,latest))fail();
+ if(!latest||!sameVaultRecord(original,latest)||Object.keys(original).join(',')!==Object.keys(latest).join(','))fail();
  return {status:'matched-read-only',sourceDigest,baselineDigest,pending:journal.pending};
 }
