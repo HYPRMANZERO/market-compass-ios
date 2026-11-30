@@ -2,7 +2,7 @@
    The service worker never caches financial API requests or any other cross-origin data.
    IndexedDB holds the encrypted vault independently of this static application cache. */
 const BUILD = '__BUILD_ID__';
-const CACHE = 'mc-offline-'+BUILD;
+const CACHE = 'mc-offline-__BUILD_ID__';
 const APP_SHELL = __PRECACHE_JSON__;
 const SHELL_URL = new URL('./index.html', self.registration.scope).href;
 
