@@ -139,8 +139,9 @@ function useWorkspaceVault() {
   useEffect(()=>()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();},[]);
   useEffect(()=>{
     const notify=()=>financeScheduler.current?.notify();
-    window.addEventListener('online',notify);window.addEventListener('offline',notify);document.addEventListener('visibilitychange',notify);
-    return()=>{window.removeEventListener('online',notify);window.removeEventListener('offline',notify);document.removeEventListener('visibilitychange',notify);};
+    const pageHide=()=>{const scheduler=financeScheduler.current;financeScheduler.current=null;scheduler?.stop();setAutoFinanceState('stopped');};
+    window.addEventListener('online',notify);window.addEventListener('offline',notify);document.addEventListener('visibilitychange',notify);window.addEventListener('pagehide',pageHide);
+    return()=>{window.removeEventListener('online',notify);window.removeEventListener('offline',notify);document.removeEventListener('visibilitychange',notify);window.removeEventListener('pagehide',pageHide);};
   },[]);
   const [generation, setGeneration] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -346,7 +347,7 @@ function useWorkspaceVault() {
     ledgerEndpoint(edition,pageOrigin);
     const epoch=sessionEpoch.current,cycle=createFinanceSyncCycle<WorkspaceData>();
     const eligible=()=>sessionEpoch.current===epoch&&!!passwordRef.current&&document.visibilityState==='visible'&&navigator.onLine;
-    const scheduler=createFinanceSyncScheduler({eligible,onState:state=>{if(financeScheduler.current===scheduler)setAutoFinanceState(state);},run:async active=>{
+    const scheduler:ReturnType<typeof createFinanceSyncScheduler>=createFinanceSyncScheduler({eligible,onState:state=>{if(financeScheduler.current===scheduler)setAutoFinanceState(state);},run:async active=>{
       const client=createFinanceSyncClient({edition,pageOrigin,credential,canRequest:active});
       return withFinanceSession(session=>cycle({session,client,isOnline:()=>navigator.onLine}),active);
     }});
