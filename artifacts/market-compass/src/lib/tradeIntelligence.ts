@@ -11,7 +11,7 @@ export type TradeBudget={availableFunds:number;totalDebt:number;highestApr:numbe
 export type Result={strategy:Strategy;samples:number;wins:number;historicalWinRate:number|null;lower95:number|null;meanNetReturn:number|null;worstNetReturn:number|null;signal:boolean};
 export type TradeAssessment={schema:1;symbol:string;asOf:string;source:string;quoteCurrency:string;costBps:number;budget:TradeBudget;primary:'no-trade'|'paper-review';strategy:Strategy|null;holdout:Result|null;alternative:Result|null;estimatedProbability:number|null;validationBrier:number|null;priorPaperSamples:number;reason:string};
 export type PaperTrade={id:string;symbol:string;source:string;currency:string;strategy:Strategy;signalDate:string;eligibleEntryDate:string;allocation:number;costBps:number;state:'pending'|'closed';entryDate?:string;exitDate?:string;entry?:number;exit?:number;netReturn?:number;simulatedPnl?:number};
-export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;decision:'no-trade'|'paper-review'};
+export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;totalDebt:number;availableFunds:number;highestApr:number;paperAllocation:number;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;decision:'no-trade'|'paper-review'};
 const invalid=()=>{throw Error('Complete and verify the market history and financial inputs before simulation.');};
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
 const amount=(s:string)=>typeof s==='string'&&/^\d+(?:\.\d{1,2})?$/.test(s.trim())&&Number(s)<=1e9?Number(s):null;
@@ -85,8 +85,8 @@ export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number
  return {schema:1,symbol:series.symbol,asOf:latest,source:series.source,quoteCurrency:series.currency,costBps,budget,primary:qualifies?'paper-review':'no-trade',strategy:selected,holdout,alternative:alternate,estimatedProbability,validationBrier:brier,priorPaperSamples:prior.length,reason};
 }
 export function createPaperTrade(assessment:TradeAssessment,id:string,existing:PaperTrade[],now=Date.now()):PaperTrade{
- if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||assessment.primary!=='paper-review'||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
- return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation,costBps:assessment.costBps,state:'pending'};
+ if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||!assessment.holdout?.signal||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
+ return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending'};
 }
 export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Date.now()):PaperTrade[]{
  const c=validate(series);if(trades.length>200)return invalid();
@@ -106,5 +106,5 @@ export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Dat
 }
 export function summarizeTradeResearch(a:TradeAssessment,trades:PaperTrade[]):TradeResearchSummary{
  const closed=trades.filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.strategy===a.strategy&&t.costBps===a.costBps&&finite(t.netReturn));
- return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
+ return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,totalDebt:a.budget.totalDebt,availableFunds:a.budget.availableFunds,highestApr:a.budget.highestApr,paperAllocation:a.budget.paperAllocation,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
 }
