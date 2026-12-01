@@ -38,7 +38,7 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
    setNote('');setUrl('');setReviewed(false);setMessage('Owner-reviewed research summary saved in the encrypted workspace. No raw webpage was stored.');
   }catch{setMessage('Use an independently verified, permitted source URL without tracking parameters and a short original summary. YouTube search data is not stored or used for training.');}
  }
- const query=series?.symbol??'SOLUSD';
+ const query=series&&/^[A-Z0-9.-]{1,24}$/.test(series.symbol)?series.symbol:'SOLUSD';
  return <section className="my-4 space-y-3 rounded-2xl border border-border bg-card p-4" aria-label="Compass Trade Intelligence">
  <header><p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Local learning lab · paper only</p><h2 className="text-lg font-bold">Compass Trade Intelligence</h2><p className="text-xs leading-5 text-muted-foreground">Compare two named strategies using chronological historical tests, then learn from future simulated outcomes. No live orders, no guaranteed returns.</p></header>
  <label className="block text-xs font-semibold">What funds are genuinely available for this analysis (ZAR)?<input className={field} inputMode="decimal" value={funds} onChange={e=>{setFunds(e.target.value);setAssessment(null)}} placeholder="Enter current available funds"/></label>
@@ -48,12 +48,12 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  <button type="button" onClick={analyze} disabled={!series||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl bg-primary font-semibold text-primary-foreground disabled:opacity-40">Analyze and simulate</button>
  {assessment&&!stale&&<div className="space-y-2 rounded-xl border border-border p-3 text-xs">
  <p>Recorded debt <strong>{money(assessment.budget.totalDebt)}</strong> · highest APR {assessment.budget.highestApr}%</p>
- <p>Hypothetical allocation {money(assessment.budget.paperAllocation)} (not transferred).</p>
+ <p>Hypothetical allocation {money(assessment.budget.paperAllocation)} (not transferred). A zero allocation still permits a R100 virtual-only experiment.</p>
  <h3 className="font-bold">{assessment.primary==='no-trade'?'Primary: no trade':'Primary: paper review only'}</h3><p>{assessment.reason}</p>
  {assessment.holdout&&<><p>Earlier-selected strategy: {assessment.holdout.strategy}</p><p>Unseen historical test: {assessment.holdout.wins}/{assessment.holdout.samples} positive net outcomes</p><p>Historical win frequency {pct(assessment.holdout.historicalWinRate)} · approximate lower confidence bound {pct(assessment.holdout.lower95)}</p><p>Average net return {pct(assessment.holdout.meanNetReturn)} · worst observed return {pct(assessment.holdout.worstNetReturn)}</p></>}
  {assessment.alternative&&<details><summary>One alternative strategy (research only)</summary><p>{assessment.alternative.strategy}: {assessment.alternative.samples} historical test outcomes, average {pct(assessment.alternative.meanNetReturn)}.</p></details>}
  <p className="text-muted-foreground">Conditional probability estimate: {pct(assessment.estimatedProbability)}. It is withheld unless a separate calibration segment and unseen holdout meet minimum reliability checks. This is not a guarantee or individual-trade confidence. Historical intervals assume independence; markets change. ZAR simulated P/L uses constant FX and excludes tax.</p>
- {assessment.primary==='paper-review'&&<button type="button" onClick={paper} className="min-h-11 w-full rounded-xl border border-border font-semibold">Record future paper trade</button>}
+ {assessment.holdout?.signal&&<button type="button" onClick={paper} className="min-h-11 w-full rounded-xl border border-border font-semibold">Record future demo-only trade</button>}
  </div>}
  <details className="rounded-xl border border-border p-3 text-xs"><summary className="font-semibold">Paper execution journal ({trades.length})</summary>
  <p className="mt-2">Use Analyze and simulate with fresh candles to settle eligible simulations. The entry is scheduled for a future daily open, not a price already seen.</p>
