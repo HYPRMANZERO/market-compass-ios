@@ -12,7 +12,7 @@ export type Result={strategy:Strategy;samples:number;wins:number;historicalWinRa
 export type TradeAssessment={schema:1;symbol:string;asOf:string;source:string;quoteCurrency:string;costBps:number;budget:TradeBudget;primary:'no-trade'|'paper-review';strategy:Strategy|null;holdout:Result|null;alternative:Result|null;estimatedProbability:number|null;validationBrier:number|null;priorPaperSamples:number;forwardCalibration:ForwardCalibration;reason:string};
 export type ForwardCalibration={samples:number;wins:number;brier:number|null;baselineBrier:number|null;meanPredicted:number|null;observedFrequency:number|null;nextProbability:number|null;status:'insufficient'|'unreliable'|'validated'};
 export type PaperTrade={forecast?:{version:1;issuedAt:string;probability:number|null};id:string;symbol:string;source:string;currency:string;strategy:Strategy;signalDate:string;eligibleEntryDate:string;allocation:number;costBps:number;state:'pending'|'closed';entryDate?:string;exitDate?:string;entry?:number;exit?:number;netReturn?:number;simulatedPnl?:number};
-export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;totalDebt:number;availableFunds:number;highestApr:number;paperAllocation:number;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;decision:'no-trade'|'paper-review'};
+export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;totalDebt:number;availableFunds:number;highestApr:number;paperAllocation:number;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;forwardCalibration?:ForwardCalibration;decision:'no-trade'|'paper-review'};
 const invalid=()=>{throw Error('Complete and verify the market history and financial inputs before simulation.');};
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
 const amount=(s:string)=>typeof s==='string'&&/^\d+(?:\.\d{1,2})?$/.test(s.trim())&&Number(s)<=1e9?Number(s):null;
@@ -84,18 +84,19 @@ function validatePaperJournal(trades:PaperTrade[]){
  */
 export function forwardCalibration(trades:PaperTrade[]):ForwardCalibration{
  const scored=validatePaperJournal(trades).filter(t=>t.state==='closed'&&t.forecast?.probability!=null).sort((a,b)=>a.entryDate!.localeCompare(b.entryDate!));
+ if(scored.some(t=>t.symbol!==scored[0].symbol||t.source!==scored[0].source||t.currency!==scored[0].currency||t.strategy!==scored[0].strategy||t.costBps!==scored[0].costBps))return invalid();
  const samples=scored.length,wins=scored.filter(t=>t.netReturn!>0).length;
  const empty:ForwardCalibration={samples,wins,brier:null,baselineBrier:null,meanPredicted:null,observedFrequency:null,nextProbability:null,status:'insufficient'};
  if(samples<30)return empty;
  const split=Math.floor(samples*2/3);
- let successes=0,seen=0;const adaptive:number[]=[],predicted:number[]=[],actual:number[]=[];
+ let successes=0,seen=0;const adaptive:number[]=[],adaptivePredictions:number[]=[],predicted:number[]=[],actual:number[]=[];
  for(const t of scored){
   const y=t.netReturn!>0?1:0,p=(successes+1)/(seen+2);
-  if(seen>=split){adaptive.push((p-y)**2);predicted.push(t.forecast!.probability!);actual.push(y);}
+  if(seen>=split){adaptive.push((p-y)**2);adaptivePredictions.push(p);predicted.push(t.forecast!.probability!);actual.push(y);}
   successes+=y;seen++;
  }
  const brier=mean(adaptive),meanPredicted=mean(predicted),observedFrequency=mean(actual);
- const adaptiveReliable=brier<.25&&Math.abs(mean(scored.slice(split).map((_,i)=>{const prior=scored.slice(0,split+i);return (prior.filter(t=>t.netReturn!>0).length+1)/(prior.length+2);}))-observedFrequency)<=.15;
+ const adaptiveReliable=brier<.25&&Math.abs(mean(adaptivePredictions)-observedFrequency)<=.15;
  const committedReliable=mean(predicted.map((p,i)=>(p-actual[i])**2))<.25&&Math.abs(meanPredicted-observedFrequency)<=.15;
  return {samples,wins,brier,baselineBrier:.25,meanPredicted,observedFrequency,nextProbability:adaptiveReliable&&committedReliable?(wins+1)/(samples+2):null,status:adaptiveReliable&&committedReliable?'validated':'unreliable'};
 }
@@ -132,7 +133,7 @@ export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number
 export function createPaperTrade(assessment:TradeAssessment,id:string,existing:PaperTrade[],now=Date.now()):PaperTrade{
  validatePaperJournal(existing);
  if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||!assessment.holdout?.signal||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
- return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending',forecast:{version:1,issuedAt:new Date(now).toISOString(),probability:assessment.estimatedProbability}};
+ return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending',forecast:{version:1,issuedAt:new Date(now).toISOString(),probability:assessment.forwardCalibration?.nextProbability??assessment.estimatedProbability}};
 }
 export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Date.now()):PaperTrade[]{
  const c=validate(series);validatePaperJournal(trades);
@@ -152,5 +153,5 @@ export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Dat
 }
 export function summarizeTradeResearch(a:TradeAssessment,trades:PaperTrade[]):TradeResearchSummary{
  const closed=validatePaperJournal(trades).filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.currency===a.quoteCurrency&&t.strategy===a.strategy&&t.costBps===a.costBps&&date(t.exitDate)&&t.exitDate<=a.asOf&&finite(t.netReturn));
- return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,totalDebt:a.budget.totalDebt,availableFunds:a.budget.availableFunds,highestApr:a.budget.highestApr,paperAllocation:a.budget.paperAllocation,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
+ return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,totalDebt:a.budget.totalDebt,availableFunds:a.budget.availableFunds,highestApr:a.budget.highestApr,paperAllocation:a.budget.paperAllocation,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,forwardCalibration:forwardCalibration(closed),decision:a.primary};
 }
