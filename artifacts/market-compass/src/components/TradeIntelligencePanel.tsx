@@ -1,9 +1,10 @@
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {fetchPublicCandles} from '@/lib/publicMarkets';
 import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTradeResearch,type TradeSeries,type Debt,type PaperTrade,type TradeAssessment,type TradeResearchSummary} from '@/lib/tradeIntelligence';
 export type TradeResearchRecord={symbol:string;asOf:string;summary:string;sourceUrl:string};
 const money=(n:number)=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(n);
 const pct=(n:number|null)=>n===null?'Insufficient evidence':(n*100).toFixed(2)+'%';
-export default function TradeIntelligencePanel({series,accounts,currency,needsCurrencyReview,trades,onSave,research,onResearch}:{
+export default function TradeIntelligencePanel({series:loadedSeries,accounts,currency,needsCurrencyReview,trades,onSave,research,onResearch}:{
  series:TradeSeries|null;accounts:Debt[];currency:string;needsCurrencyReview:boolean;trades:PaperTrade[];
  onSave:(expected:PaperTrade[],trades:PaperTrade[],summary:TradeResearchSummary)=>void;research:TradeResearchRecord[];
  onResearch:(record:TradeResearchRecord)=>void;
@@ -11,8 +12,31 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  const [funds,setFunds]=useState(''),[cost,setCost]=useState('30'),[confirmed,setConfirmed]=useState(false),[noDebt,setNoDebt]=useState(false);
  const [assessment,setAssessment]=useState<TradeAssessment|null>(null),[message,setMessage]=useState(''),[note,setNote]=useState(''),[url,setUrl]=useState('');
  const [reviewed,setReviewed]=useState(false);
+ const [onlineSeries,setOnlineSeries]=useState<TradeSeries|null>(null),[researchBusy,setResearchBusy]=useState(false);
+ const researchRequest=useRef<AbortController|null>(null);
+ const series=onlineSeries??loadedSeries;
+ const context=useRef({accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt});context.current={accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt};
+ useEffect(()=>()=>researchRequest.current?.abort(),[]);
+ useEffect(()=>{researchRequest.current?.abort();setOnlineSeries(null);setAssessment(null);},[loadedSeries]);
  const stale=assessment&&(assessment.symbol!==series?.symbol||assessment.asOf!==series?.candles.at(-1)?.date.slice(0,10)||assessment.source!==series?.source||assessment.quoteCurrency!==series?.currency);
  const field='mt-1 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-[16px]';
+ async function researchOnline(){
+  if(researchRequest.current||!navigator.onLine||currency!=='ZAR'||needsCurrencyReview)return;
+  const before=context.current;
+  try{tradeBudget(accounts,funds,confirmed,noDebt);}catch{setMessage('Confirm current debt and available funds before research.');return;}
+  const symbol=loadedSeries?.symbol??'SOLUSD';
+  if(!/^[A-Z0-9]{2,12}USD$/.test(symbol)){setMessage('Select a supported public crypto spot pair.');return;}
+  const controller=new AbortController();researchRequest.current=controller;setResearchBusy(true);setAssessment(null);setMessage('Requesting only public daily candles. No private financial context is sent.');
+  try{
+   const next=await fetchPublicCandles(symbol,'2y','kraken',controller.signal);
+   const current=context.current;
+   if(controller.signal.aborted||Object.keys(before).some(key=>before[key as keyof typeof before]!==current[key as keyof typeof current]))throw Error('Inputs changed during research. Reassess.');
+   const journal=settlePaperTrades(trades,next),a=assessTrade(next,tradeBudget(accounts,funds,confirmed,noDebt),Number(cost),Date.now(),journal);
+   setOnlineSeries(next);setAssessment(a);onSave(trades,journal,summarizeTradeResearch(a,journal));
+   setMessage('Research request finished. Only the assessment summary and paper outcomes enter the encrypted save queue; the fetched series remains in this view temporarily.');
+  }catch(e){if(!controller.signal.aborted)setMessage(e instanceof Error?e.message:'Public research unavailable.');}
+  finally{if(researchRequest.current===controller){researchRequest.current=null;if(!controller.signal.aborted)setResearchBusy(false);else setResearchBusy(false);}}
+ }
  function analyze(){
   setMessage('');setAssessment(null);
   try{
@@ -45,7 +69,9 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setAssessment(null)}}/>I reviewed my debt balances, APRs and minimum payments; funds exclude bills, debt payments and emergency reserves.</label>
  {!accounts.length&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={noDebt} onChange={e=>{setNoDebt(e.target.checked);setAssessment(null)}}/>I confirm there are no outstanding debts, rather than missing account records.</label>}
  <label className="block text-xs font-semibold">Estimated execution cost, per side (basis points, including fees and spread/slippage)<input className={field} inputMode="decimal" value={cost} onChange={e=>{setCost(e.target.value);setAssessment(null)}}/></label>
- <button type="button" onClick={analyze} disabled={!series||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl bg-primary font-semibold text-primary-foreground disabled:opacity-40">Analyze and simulate</button>
+ <button type="button" onClick={analyze} disabled={researchBusy||!series||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl bg-primary font-semibold text-primary-foreground disabled:opacity-40">Analyze and simulate</button>
+ <button type="button" onClick={()=>void researchOnline()} disabled={researchBusy||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl border border-border font-semibold disabled:opacity-40">{researchBusy?'Researching public candles…':'Research selected market online (one request)'}</button>
+ {researchBusy&&<button type="button" onClick={()=>researchRequest.current?.abort()} className="min-h-11 w-full rounded-xl border border-border">Cancel research</button>}
  {assessment&&!stale&&<div className="space-y-2 rounded-xl border border-border p-3 text-xs">
  <p>Recorded debt <strong>{money(assessment.budget.totalDebt)}</strong> · highest APR {assessment.budget.highestApr}%</p>
  <p>Hypothetical allocation {money(assessment.budget.paperAllocation)} (not transferred). A zero allocation still permits a R100 virtual-only experiment.</p>
