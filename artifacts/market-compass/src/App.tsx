@@ -95,6 +95,7 @@ type DraftStatus = 'pending' | 'approved' | 'rejected';
 type Draft = { id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limitPrice: number; rationale: string; status: DraftStatus; createdAt: string };
 type DebtAccount = { id: string; name: string; balance: string; apr: string; minimumPayment: string };
 type QueuedCommand = AssistantCommand & { id: string; status: 'pending'; createdAt: string; originalText: string };
+const EMPTY_PAPER_TRADES:PaperTrade[]=[];
 type WorkspaceData = { paperTrades?:PaperTrade[]; tradeResearch?:TradeResearchRecord[]; tradeResearchSummary?:TradeResearchSummary;  desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; financeDeletionRecovery?:FinanceDeletionRecovery[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
 // The owner is in South Africa. Locale tags like en-US are not evidence of physical region.
 // All new installations start in ZAR; the user can change country and currency explicitly.
@@ -1011,7 +1012,7 @@ function Markets({ data, setData }: { data: WorkspaceData; setData: Dispatch<Set
       }}
     /></Suspense>
     <TradeIntelligencePanel series={activeSeries} accounts={data.accounts} currency={data.currency} needsCurrencyReview={data.currencyReviewRequired}
-      trades={data.paperTrades??[]} onJournal={paperTrades=>setData(old=>({...old,paperTrades}))} onSummary={tradeResearchSummary=>setData(old=>({...old,tradeResearchSummary}))}
+      trades={data.paperTrades??EMPTY_PAPER_TRADES} onSave={(expected,paperTrades,tradeResearchSummary)=>setData(old=>(old.paperTrades??EMPTY_PAPER_TRADES)===expected?{...old,paperTrades,tradeResearchSummary}:old)}
       research={data.tradeResearch??[]} onResearch={record=>setData(old=>({...old,tradeResearch:[...(old.tradeResearch??[]),record].slice(0,50)}))}/>
     <LiveCryptoQuotes dataSaver={dataSaver} currency={data.currency} privateToken={data.desktopAi.token} privateEnabled={data.desktopAi.enabled} />
     <Panel className="mb-5">
