@@ -1,0 +1,40 @@
+name: Compass Trade Intelligence candidate
+on:
+  push:
+    branches: ['release/personal-trade-intelligence-20261201']
+  pull_request:
+    branches: ['main']
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+      - run: pnpm install --frozen-lockfile
+      - name: Ten focused research regressions
+        run: |
+          for i in $(seq 1 10); do
+            echo "Research regression pass $i"
+            node --test tests/trade-intelligence.test.mjs
+          done
+      - name: Full shared regression suite
+        run: node --test tests/*.test.mjs
+      - run: pnpm run typecheck:libs
+      - run: pnpm --filter @workspace/market-compass run typecheck
+      - name: Personal candidate build
+        env:
+          PORT: '5173'
+          BASE_PATH: '/market-compass-ios/'
+          NODE_ENV: production
+          VITE_MC_EDITION: personal
+        run: |
+          pnpm --filter @workspace/market-compass run build
+          node scripts/prepare-offline-shell.mjs
