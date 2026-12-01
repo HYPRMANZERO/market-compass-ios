@@ -1,19 +1,47 @@
 import {useEffect,useRef,useState} from 'react';
+import {privateTailnetOrigin} from '@/lib/privateTailnetUrl';
 import {fetchPublicCandles} from '@/lib/publicMarkets';
 import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTradeResearch,type TradeSeries,type Debt,type PaperTrade,type TradeAssessment,type TradeResearchSummary} from '@/lib/tradeIntelligence';
 export type TradeResearchRecord={symbol:string;asOf:string;summary:string;sourceUrl:string};
 const money=(n:number)=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(n);
 const pct=(n:number|null)=>n===null?'Insufficient evidence':(n*100).toFixed(2)+'%';
-export default function TradeIntelligencePanel({series:loadedSeries,accounts,currency,needsCurrencyReview,trades,onSave,research,onResearch}:{
+export default function TradeIntelligencePanel({series:loadedSeries,accounts,currency,needsCurrencyReview,trades,onSave,research,onResearch,privateEnabled,privateUrl,privateToken}:{
  series:TradeSeries|null;accounts:Debt[];currency:string;needsCurrencyReview:boolean;trades:PaperTrade[];
  onSave:(expected:PaperTrade[],trades:PaperTrade[],summary:TradeResearchSummary)=>void;research:TradeResearchRecord[];
- onResearch:(record:TradeResearchRecord)=>void;
+ onResearch:(record:TradeResearchRecord)=>void;privateEnabled?:boolean;privateUrl?:string;privateToken?:string;
 }){
  const [funds,setFunds]=useState(''),[cost,setCost]=useState('30'),[confirmed,setConfirmed]=useState(false),[noDebt,setNoDebt]=useState(false);
  const [assessment,setAssessment]=useState<TradeAssessment|null>(null),[message,setMessage]=useState(''),[note,setNote]=useState(''),[url,setUrl]=useState('');
  const [reviewed,setReviewed]=useState(false);
  const [onlineSeries,setOnlineSeries]=useState<TradeSeries|null>(null),[researchBusy,setResearchBusy]=useState(false);
  const researchRequest=useRef<AbortController|null>(null);
+ const youtubeRequest=useRef<AbortController|null>(null);
+ const [youtubeTopic,setYoutubeTopic]=useState<'trend'|'momentum'|'paper'>('trend');
+ const [youtubeBusy,setYoutubeBusy]=useState(false),[youtubeMessage,setYoutubeMessage]=useState('');
+ const [youtubeResults,setYoutubeResults]=useState<{videoId:string;title:string;channel:string;publishedAt:string}[]>([]);
+ useEffect(()=>()=>youtubeRequest.current?.abort(),[]);
+ async function discoverYoutube(){
+  if(youtubeRequest.current)return;
+  const origin=privateEnabled&&privateToken?privateTailnetOrigin(privateUrl??''):null;
+  if(!origin||!privateToken||privateToken.length<48){setYoutubeMessage('Connect the private Compass desktop session first, or use the direct YouTube links.');return;}
+  const symbol=series?.symbol??'SOLUSD';
+  if(!/^[A-Z0-9]{2,12}USD$/.test(symbol)){setYoutubeMessage('Select a supported public crypto pair.');return;}
+  const controller=new AbortController();youtubeRequest.current=controller;setYoutubeBusy(true);setYoutubeResults([]);setYoutubeMessage('');
+  const timeout=window.setTimeout(()=>controller.abort(),18000);
+  try{
+   const r=await fetch(origin+'/api/research/youtube',{method:'POST',headers:{Authorization:'Bearer '+privateToken,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({symbol,topic:youtubeTopic}),cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
+   if(!r.ok)throw Error('Discovery unavailable.');
+   const data=await r.json();
+   if(data?.available!==true||data.source!=='YouTube'||!Array.isArray(data.results)||data.results.length>5)throw Error('YouTube discovery is disabled, rate-limited or unavailable. The direct search links remain available.');
+   const results=data.results.filter((x:unknown):x is {videoId:string;title:string;channel:string;publishedAt:string}=>{
+    if(!x||typeof x!=='object')return false;const v=x as Record<string,unknown>;
+    return typeof v.videoId==='string'&&/^[A-Za-z0-9_-]{11}$/.test(v.videoId)&&typeof v.title==='string'&&v.title.length<=200&&typeof v.channel==='string'&&v.channel.length<=100&&typeof v.publishedAt==='string'&&Number.isFinite(Date.parse(v.publishedAt));
+   });
+   if(!controller.signal.aborted){setYoutubeResults(results);setYoutubeMessage('YouTube search completed. Results are not retained or used to calculate trading signals.');}
+  }catch(e){if(!controller.signal.aborted)setYoutubeMessage(e instanceof Error?e.message:'Discovery unavailable.');}
+  finally{clearTimeout(timeout);if(youtubeRequest.current===controller){youtubeRequest.current=null;setYoutubeBusy(false);}}
+ }
+
  const series=onlineSeries??loadedSeries;
  const context=useRef({accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt});context.current={accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt};
  useEffect(()=>()=>researchRequest.current?.abort(),[]);
@@ -88,6 +116,12 @@ export default function TradeIntelligencePanel({series:loadedSeries,accounts,cur
  <details className="rounded-xl border border-border p-3 text-xs"><summary className="font-semibold">Targeted research discovery</summary>
  <p className="mt-2 text-muted-foreground">External links send only the public market symbol and strategy topic. YouTube videos and hashtag results are leads, not price evidence or automatic learning inputs.</p>
  <div className="mt-2 flex flex-wrap gap-3"><a target="_blank" rel="noreferrer noopener" href={'https://www.youtube.com/results?search_query='+encodeURIComponent(query+' #TechnicalAnalysis market trend')}>YouTube trend search</a><a target="_blank" rel="noreferrer noopener" href={'https://www.youtube.com/results?search_query='+encodeURIComponent(query+' #PaperTrading')}>Paper-trading hashtag search</a><a target="_blank" rel="noreferrer noopener" href="https://www.easyequities.co.za/investing-101">EasyEquities demo information</a></div>
+ <div className="mt-3 space-y-2 rounded-lg border border-border p-2"><p className="font-semibold">YouTube · live discovery (not training)</p><select className={field} value={youtubeTopic} onChange={e=>{setYoutubeResults([]);setYoutubeTopic(e.target.value as typeof youtubeTopic);}}><option value="trend">#TechnicalAnalysis · trend</option><option value="momentum">#MomentumTrading</option><option value="paper">#PaperTrading</option></select>
+ <button type="button" disabled={youtubeBusy} onClick={()=>void discoverYoutube()} className="min-h-11 w-full rounded-xl border border-border font-semibold disabled:opacity-40">{youtubeBusy?'Searching YouTube…':'Search through private Compass'}</button>
+ {youtubeMessage&&<p role="status">{youtubeMessage}</p>}
+ {youtubeResults.map(x=><div key={x.videoId} className="border-t border-border pt-2"><a href={'https://www.youtube.com/watch?v='+x.videoId} target="_blank" rel="noreferrer noopener">{x.title}</a><p className="text-muted-foreground">{x.channel} · {x.publishedAt.slice(0,10)}</p></div>)}
+ {youtubeResults.length>0&&<button type="button" onClick={()=>setYoutubeResults([])} className="min-h-11 font-semibold">Clear search results</button>}
+ </div>
  <label className="mt-3 block">Independent verified source (HTTPS, no tracking query)<input className={field} value={url} onChange={e=>{setUrl(e.target.value);setReviewed(false)}}/></label>
  <label className="mt-2 block">Original research summary<textarea className={field} maxLength={600} value={note} onChange={e=>{setNote(e.target.value);setReviewed(false)}}/></label>
  <label className="mt-2 flex gap-2"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>I verified this independent source and have permission to retain this original summary.</label>
