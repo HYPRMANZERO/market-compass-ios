@@ -7,7 +7,9 @@ import {previewTransactionEntry} from './transactionEntryPreview.ts';
 import {answerFromOfflineFinanceDocs} from './offlineFinanceDocs.ts';
 import type {LocalFinanceDocument} from './localFinanceDocs.ts';
 
+import type {TradeResearchSummary} from './tradeIntelligence.ts';
 export type CompassCommandContext = {
+  tradeResearchSummary?:TradeResearchSummary;
   currency: string;
   accounts: { name: string; balance: string; apr: string; minimumPayment: string }[];
   monthlyExtra: string;

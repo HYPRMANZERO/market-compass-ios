@@ -696,7 +696,8 @@ export default function VoiceAssistant({
           category:doc.accountProfile!.category,field:fact.field,amount:fact.amount,
           asOf:fact.asOf,ratePercent:fact.ratePercent
         }))).slice(0,12):undefined;
-      const summary = settings.shareFinancialContext && (wantsFinancialContext||includeFacts) ? {
+      const wantsTradeResearch=/\b(?:paper trading|paper trades?|trade intelligence|trading research|trade research)\b/i.test(prompt);
+      const summary = settings.shareFinancialContext && (wantsFinancialContext||includeFacts||wantsTradeResearch) ? {
         currency: context.currency,
         accounts: context.accounts.filter(validAccount).slice(0, 30).map(a => ({
           name: a.name.slice(0,60), balance: Number(a.balance),
@@ -709,6 +710,7 @@ export default function VoiceAssistant({
         expenseSummary: context.expenseSummary,
         financialPulse:context.financialPulse,
         documentFacts,
+        ...(wantsTradeResearch&&context.tradeResearchSummary?{tradeResearchSummary:context.tradeResearchSummary}:{}),
       } : undefined;
       const useAgent = agentMode; // The local model always handles online queries via read-only agent.
       const response = await fetch(url + (useTailnet ? '/api/personal/agent/run' : '/api/agent/run'), {
