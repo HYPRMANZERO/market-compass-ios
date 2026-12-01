@@ -75,6 +75,8 @@ import { fetchPublicCandles, type CandleRange, type PublicVenue } from '@/lib/pu
 import {loadMarketDataSaver,persistMarketDataSaver} from '@/lib/marketDataSaver';
 import {installAssistantKeyboardViewport} from '@/lib/assistantKeyboardViewport';
 import HistoricalCandleChart, { utcCandleDate } from '@/components/HistoricalCandleChart';
+import TradeIntelligencePanel,{type TradeResearchRecord} from '@/components/TradeIntelligencePanel';
+import type {PaperTrade,TradeResearchSummary} from '@/lib/tradeIntelligence';
 import { localTechnicalReading, localSmaBacktest } from '@/lib/localIndicators';
 import { localMarketResearch } from '@/lib/marketResearch';
 import type { AssistantCommand, BacktestResult, Candle, DebtPlan, MarketAnalysis, MarketSeries } from '@workspace/api-client-react';
@@ -93,7 +95,7 @@ type DraftStatus = 'pending' | 'approved' | 'rejected';
 type Draft = { id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limitPrice: number; rationale: string; status: DraftStatus; createdAt: string };
 type DebtAccount = { id: string; name: string; balance: string; apr: string; minimumPayment: string };
 type QueuedCommand = AssistantCommand & { id: string; status: 'pending'; createdAt: string; originalText: string };
-type WorkspaceData = { desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; financeDeletionRecovery?:FinanceDeletionRecovery[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
+type WorkspaceData = { paperTrades?:PaperTrade[]; tradeResearch?:TradeResearchRecord[]; tradeResearchSummary?:TradeResearchSummary;  desktopAi: DesktopAiSettings; personalTasks: PersonalTask[]; ownerBudgetDraft: OwnerBudgetDraft | null; localFinanceDocuments: LocalFinanceDocument[]; offlineAgentQuestions: QueuedReadOnlyQuestion[]; expenseEntries: ExpenseEntry[]; financeOutbox?:FinanceOutbox; financeSync?:FinanceSyncState; financeDeletionRecovery?:FinanceDeletionRecovery[]; expenseSettings: ExpenseSettings; drafts: Draft[]; accounts: DebtAccount[]; monthlyExtra: string; emergencyReserve: string; currency: string; region: string; currencyReviewRequired: boolean; financialBaseline: FinancialBaseline | null; privateBudget: PrivateBudget; merchantRequests: MerchantRequestRecord[]; fxRates: Record<string, FxReference>; marketCache: MarketSeries | null; solanaSeries: MarketSeries | null; marketRange: CandleRange | null; analysisCache: MarketAnalysis | null; queue: QueuedCommand[] };
 // The owner is in South Africa. Locale tags like en-US are not evidence of physical region.
 // All new installations start in ZAR; the user can change country and currency explicitly.
 const initialRegion = 'ZA';
@@ -1008,6 +1010,9 @@ function Markets({ data, setData }: { data: WorkspaceData; setData: Dispatch<Set
         setData(old=>({...old,drafts:[draft,...old.drafts]}));
       }}
     /></Suspense>
+    <TradeIntelligencePanel series={activeSeries} accounts={data.accounts} currency={data.currency} needsCurrencyReview={data.currencyReviewRequired}
+      trades={data.paperTrades??[]} onJournal={paperTrades=>setData(old=>({...old,paperTrades}))} onSummary={tradeResearchSummary=>setData(old=>({...old,tradeResearchSummary}))}
+      research={data.tradeResearch??[]} onResearch={record=>setData(old=>({...old,tradeResearch:[...(old.tradeResearch??[]),record].slice(0,50)}))}/>
     <LiveCryptoQuotes dataSaver={dataSaver} currency={data.currency} privateToken={data.desktopAi.token} privateEnabled={data.desktopAi.enabled} />
     <Panel className="mb-5">
       <form data-market-form onSubmit={requestMarket} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:p-5">
@@ -1504,6 +1509,7 @@ function Assistant({ data, setData, onImportDocuments }: {
     privateBudget: data.privateBudget ?? emptyPrivateBudget,
     marketCache: data.marketCache,
     draftCount: data.drafts.filter(d => d.status === 'pending').length,
+    tradeResearchSummary:data.tradeResearchSummary,
     financialPulse:data.currency==='ZAR'?(()=>{
       const pulse=calculateFinancialPulse({asOf:localDate(),approvedEntries:data.expenseEntries??[]});
       return {readOnly:true as const,currency:'ZAR' as const,asOf:pulse.asOf,
