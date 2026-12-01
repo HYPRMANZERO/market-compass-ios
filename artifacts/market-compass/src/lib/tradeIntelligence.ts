@@ -55,8 +55,26 @@ function evaluate(strategy:Strategy,c:Candle[],start:number,end:number,costBps:n
  const n=values.length,wins=values.filter(v=>v>0).length;
  return {strategy,samples:n,wins,historicalWinRate:n>=MIN_HOLDOUT?wins/n:null,lower95:n>=MIN_HOLDOUT?wilson(wins,n):null,meanNetReturn:n?mean(values):null,worstNetReturn:n?Math.min(...values):null,signal:signal(strategy,c,c.length-1)};
 }
+/** Validate saved paper evidence before it can influence future plans. */
+function validatePaperJournal(trades:PaperTrade[]){
+ if(!Array.isArray(trades)||trades.length>200)return invalid();
+ const ids=new Set<string>(),pending=new Set<string>(),windows=new Map<string,{start:string;end:string}[]>();
+ for(const t of trades){
+  if(!t||typeof t.id!=='string'||!t.id||t.id.length>120||ids.has(t.id)||! /^[A-Z0-9.-]{1,24}$/.test(t.symbol)||!STRATEGIES.includes(t.strategy)||
+  typeof t.source!=='string'||t.source.length>200||! /^[A-Z]{3}$/.test(t.currency)||!date(t.signalDate)||!date(t.eligibleEntryDate)||t.eligibleEntryDate<=t.signalDate||
+  !finite(t.costBps)||t.costBps<1||t.costBps>500||!finite(t.allocation)||t.allocation<=0||t.allocation>500||!['pending','closed'].includes(t.state))return invalid();
+  ids.add(t.id);
+  if(t.state==='pending'){if(pending.has(t.symbol))return invalid();pending.add(t.symbol);continue;}
+  if(!date(t.entryDate)||t.entryDate!==t.eligibleEntryDate||!date(t.exitDate)||Date.parse(t.exitDate)-Date.parse(t.entryDate)!==4*86400000||
+  !finite(t.entry)||t.entry<=0||!finite(t.exit)||t.exit<=0||!finite(t.netReturn)||Math.abs(t.netReturn-net(t.entry,t.exit,t.costBps))>1e-10||
+  !finite(t.simulatedPnl)||Math.abs(t.simulatedPnl-cents(t.allocation*t.netReturn))>.001)return invalid();
+  const ranges=windows.get(t.symbol)??[];if(ranges.some(r=>t.entryDate!<=r.end&&t.exitDate!>=r.start))return invalid();
+  ranges.push({start:t.entryDate,end:t.exitDate});windows.set(t.symbol,ranges);
+ }
+ return trades;
+}
 export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number,now=Date.now(),paperTrades:PaperTrade[]=[]):TradeAssessment{
- const c=validate(series);
+ const c=validate(series);validatePaperJournal(paperTrades);
  if(!finite(costBps)||costBps<1||costBps>500||!finite(now)||!Object.values(budget).every(v=>finite(v)&&v>=0)||budget.paperAllocation>Math.min(500,budget.availableFunds*.05+.01)||budget.highestApr>200)return invalid();
  const latest=c.at(-1)!.date,age=now-Date.parse(latest);
  if(age<86400000)return invalid(); // only fully elapsed UTC daily sessions
@@ -85,11 +103,12 @@ export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number
  return {schema:1,symbol:series.symbol,asOf:latest,source:series.source,quoteCurrency:series.currency,costBps,budget,primary:qualifies?'paper-review':'no-trade',strategy:selected,holdout,alternative:alternate,estimatedProbability,validationBrier:brier,priorPaperSamples:prior.length,reason};
 }
 export function createPaperTrade(assessment:TradeAssessment,id:string,existing:PaperTrade[],now=Date.now()):PaperTrade{
+ validatePaperJournal(existing);
  if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||!assessment.holdout?.signal||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
  return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending'};
 }
 export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Date.now()):PaperTrade[]{
- const c=validate(series);if(trades.length>200)return invalid();
+ const c=validate(series);validatePaperJournal(trades);
  // Source identity and signal candle must match. No guessed fills and no
  // settlement using incomplete daily candles or missing historical bars.
  return trades.map(t=>{
@@ -105,6 +124,6 @@ export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Dat
  });
 }
 export function summarizeTradeResearch(a:TradeAssessment,trades:PaperTrade[]):TradeResearchSummary{
- const closed=trades.filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.strategy===a.strategy&&t.costBps===a.costBps&&finite(t.netReturn));
+ const closed=validatePaperJournal(trades).filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.currency===a.quoteCurrency&&t.strategy===a.strategy&&t.costBps===a.costBps&&date(t.exitDate)&&t.exitDate<=a.asOf&&finite(t.netReturn));
  return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,totalDebt:a.budget.totalDebt,availableFunds:a.budget.availableFunds,highestApr:a.budget.highestApr,paperAllocation:a.budget.paperAllocation,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
 }
