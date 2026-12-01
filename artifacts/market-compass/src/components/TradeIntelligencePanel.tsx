@@ -3,9 +3,9 @@ import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTrad
 export type TradeResearchRecord={symbol:string;asOf:string;summary:string;sourceUrl:string};
 const money=(n:number)=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(n);
 const pct=(n:number|null)=>n===null?'Insufficient evidence':(n*100).toFixed(2)+'%';
-export default function TradeIntelligencePanel({series,accounts,currency,needsCurrencyReview,trades,onJournal,onSummary,research,onResearch}:{
+export default function TradeIntelligencePanel({series,accounts,currency,needsCurrencyReview,trades,onSave,research,onResearch}:{
  series:TradeSeries|null;accounts:Debt[];currency:string;needsCurrencyReview:boolean;trades:PaperTrade[];
- onJournal:(trades:PaperTrade[])=>void;onSummary:(summary:TradeResearchSummary)=>void;research:TradeResearchRecord[];
+ onSave:(expected:PaperTrade[],trades:PaperTrade[],summary:TradeResearchSummary)=>void;research:TradeResearchRecord[];
  onResearch:(record:TradeResearchRecord)=>void;
 }){
  const [funds,setFunds]=useState(''),[cost,setCost]=useState('30'),[confirmed,setConfirmed]=useState(false),[noDebt,setNoDebt]=useState(false);
@@ -16,9 +16,9 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  function analyze(){
   setMessage('');setAssessment(null);
   try{
-   if(currency!=='ZAR'||needsCurrencyReview||!series||!/(Kraken|Coinbase)/i.test(series.source)||!/USD$/.test(series.symbol))throw Error('This first edition supports verified daily crypto spot-pair histories from Kraken or Coinbase and a ZAR workspace. Load a market first.');
+   if(currency!=='ZAR'||needsCurrencyReview||!series||!['Kraken Spot REST · public OHLC','Coinbase Exchange · public REST candles'].includes(series.source)||!/USD$/.test(series.symbol))throw Error('This first edition supports verified daily crypto spot-pair histories from Kraken or Coinbase and a ZAR workspace. Load a market first.');
    const budget=tradeBudget(accounts,funds,confirmed,noDebt),next=settlePaperTrades(trades,series),a=assessTrade(series,budget,Number(cost),Date.now(),next);
-   setAssessment(a);onJournal(next);onSummary(summarizeTradeResearch(a,next));
+   setAssessment(a);onSave(trades,next,summarizeTradeResearch(a,next));
   }catch(e){setMessage(e instanceof Error?e.message:'Research unavailable.');}
  }
  function paper(){
@@ -26,7 +26,7 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
   try{
    const current=assessTrade(series,tradeBudget(accounts,funds,confirmed,noDebt),Number(cost),Date.now(),trades);
    if(JSON.stringify(current)!==JSON.stringify(assessment))throw Error('Financial or market inputs changed. Reassess before creating a simulation.');
-   const next=[...trades,createPaperTrade(current,crypto.randomUUID(),trades)];onJournal(next);onSummary(summarizeTradeResearch(current,next));setMessage('Paper trade recorded. No broker order or real money is involved.');
+   const next=[...trades,createPaperTrade(current,crypto.randomUUID(),trades)];onSave(trades,next,summarizeTradeResearch(current,next));setMessage('Paper trade recorded. No broker order or real money is involved.');
   }catch(e){setMessage(e instanceof Error?e.message:'Simulation unavailable.');}
  }
  function saveNote(){
