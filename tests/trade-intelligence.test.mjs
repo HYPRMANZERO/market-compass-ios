@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTradeResearch} from '../artifacts/market-compass/src/lib/tradeIntelligence.ts';
+import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTradeResearch,forwardCalibration} from '../artifacts/market-compass/src/lib/tradeIntelligence.ts';
 const DAY=86400000,now=Date.parse('2026-12-01T12:00:00Z');
 function fixture(length=730,trend=.003,end=now-DAY){
  const endDay=Math.floor(end/DAY)*DAY;
@@ -49,11 +49,32 @@ test('forward losses veto a favorable historical setup, without changing the hol
  const day=n=>new Date(now+n*DAY).toISOString().slice(0,10);
  const outcomes=Array.from({length:10},(_,i)=>{
   const start=-70+i*6,entry=100,exit=99,cost=.003,netReturn=exit/entry*(1-cost)/(1+cost)-1;
-  return {...createPaperTrade(original,'paper-'+i,[],now),signalDate:day(start-2),eligibleEntryDate:day(start),state:'closed',entryDate:day(start),exitDate:day(start+4),entry,exit,netReturn,simulatedPnl:Math.round(b.paperAllocation*netReturn*100)/100};
+  return {...createPaperTrade(original,'paper-'+i,[],now),forecast:undefined,signalDate:day(start-2),eligibleEntryDate:day(start),state:'closed',entryDate:day(start),exitDate:day(start+4),entry,exit,netReturn,simulatedPnl:Math.round(b.paperAllocation*netReturn*100)/100};
  });
  const result=assessTrade(series,b,30,now,outcomes);
  assert.equal(original.primary,'paper-review');assert.equal(result.primary,'no-trade');assert.equal(result.priorPaperSamples,10);
  assert.equal(result.estimatedProbability,original.estimatedProbability);
  assert.throws(()=>assessTrade(series,b,30,now,[{...outcomes[0],netReturn:10}]));
  assert.throws(()=>assessTrade(series,b,30,now,[outcomes[0],{...outcomes[0],id:'duplicate-period'}]));
+});
+
+test('forward calibration requires pre-entry evidence and never scores legacy paper records',()=>{
+ const a=assessTrade(fixture(),tradeBudget([{...debt[0],apr:'5'}],'500',true,false),30,now);
+ const template=createPaperTrade(a,'template',[],now);
+ assert.equal(template.forecast.issuedAt,new Date(now).toISOString());
+ assert.equal(template.forecast.probability,a.estimatedProbability);
+ const outcomes=Array.from({length:36},(_,i)=>{
+  const day=n=>new Date(now+n*DAY).toISOString().slice(0,10),start=-250+i*6;
+  const entry=100,exit=102,netReturn=exit/entry*(1-.003)/(1+.003)-1;
+  return {...template,id:'forward-'+i,signalDate:day(start-2),eligibleEntryDate:day(start),entryDate:day(start),exitDate:day(start+4),state:'closed',entry,exit,netReturn,simulatedPnl:Math.round(template.allocation*netReturn*100)/100,
+   forecast:{version:1,issuedAt:new Date(day(start-1)+'T12:00:00.000Z').toISOString(),probability:.95}};
+ });
+ assert.equal(forwardCalibration(outcomes.slice(0,29)).nextProbability,null);
+ assert.equal(forwardCalibration(outcomes.map(t=>({...t,forecast:undefined}))).samples,0);
+ const result=forwardCalibration(outcomes);
+ assert.equal(result.status,'validated');assert.ok(result.nextProbability>.95);assert.ok(result.brier<.25);
+ assert.equal(forwardCalibration(outcomes.map(t=>({...t,forecast:{...t.forecast,probability:.05}}))).status,'unreliable');
+ assert.throws(()=>forwardCalibration([{...outcomes[0],forecast:{...outcomes[0].forecast,issuedAt:outcomes[0].entryDate+'T12:00:00.000Z'}}]));
+ const assessed=assessTrade(fixture(),a.budget,30,now,outcomes);
+ assert.equal(assessed.forwardCalibration.samples,36);assert.equal(assessed.estimatedProbability,a.estimatedProbability);
 });
