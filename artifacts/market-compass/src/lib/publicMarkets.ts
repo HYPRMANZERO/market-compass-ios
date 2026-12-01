@@ -1,12 +1,12 @@
 import type { Candle, MarketSeries } from '@workspace/api-client-react';
 
 export type PublicVenue = 'auto' | 'kraken' | 'coinbase';
-export type CandleRange = '1m' | '3m' | '6m' | '1y';
+export type CandleRange = '1m' | '3m' | '6m' | '1y' | '2y';
 
 /** Calendar lookbacks use midnight UTC as an exclusive end. Today's incomplete candle is not included. */
 export function historicalWindow(range: CandleRange, now = new Date()): { start: Date; end: Date } {
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const months = range === '1m' ? 1 : range === '3m' ? 3 : range === '6m' ? 6 : 12;
+  const months = range === '1m' ? 1 : range === '3m' ? 3 : range === '6m' ? 6 : range === '1y' ? 12 : 24;
   const year = end.getUTCFullYear();
   const month = end.getUTCMonth() - months;
   const day = end.getUTCDate();
@@ -45,7 +45,7 @@ async function jsonFrom(url: string): Promise<any> {
 }
 function makeSeries(base: string, range: CandleRange, candles: Candle[], source: string, notice: string): MarketSeries {
   const { start, end } = historicalWindow(range);
-  const selected = normalizeCandles(candles.filter(c => Date.parse(c.date) >= start.getTime() && Date.parse(c.date) < end.getTime()), 400);
+  const selected = normalizeCandles(candles.filter(c => Date.parse(c.date) >= start.getTime() && Date.parse(c.date) < end.getTime()), 740);
   if (selected.length < 5) throw new Error(`Only ${selected.length} valid provider candles available in the selected historical period.`);
   const first = selected[0], last = selected[selected.length - 1];
   return {
