@@ -9,9 +9,9 @@ export type TradeSeries={symbol:string;source:string;currency:string;candles:Can
 export type Debt={balance:string;apr:string;minimumPayment:string};
 export type TradeBudget={availableFunds:number;totalDebt:number;highestApr:number;paperAllocation:number};
 export type Result={strategy:Strategy;samples:number;wins:number;historicalWinRate:number|null;lower95:number|null;meanNetReturn:number|null;worstNetReturn:number|null;signal:boolean};
-export type TradeAssessment={schema:1;symbol:string;asOf:string;source:string;quoteCurrency:string;costBps:number;budget:TradeBudget;primary:'no-trade'|'paper-review';strategy:Strategy|null;holdout:Result|null;alternative:Result|null;reason:string};
+export type TradeAssessment={schema:1;symbol:string;asOf:string;source:string;quoteCurrency:string;costBps:number;budget:TradeBudget;primary:'no-trade'|'paper-review';strategy:Strategy|null;holdout:Result|null;alternative:Result|null;estimatedProbability:number|null;validationBrier:number|null;priorPaperSamples:number;reason:string};
 export type PaperTrade={id:string;symbol:string;source:string;currency:string;strategy:Strategy;signalDate:string;eligibleEntryDate:string;allocation:number;costBps:number;state:'pending'|'closed';entryDate?:string;exitDate?:string;entry?:number;exit?:number;netReturn?:number;simulatedPnl?:number};
-export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;decision:'no-trade'|'paper-review'};
+export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;decision:'no-trade'|'paper-review'};
 const invalid=()=>{throw Error('Complete and verify the market history and financial inputs before simulation.');};
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
 const amount=(s:string)=>typeof s==='string'&&/^\d+(?:\.\d{1,2})?$/.test(s.trim())&&Number(s)<=1e9?Number(s):null;
@@ -34,8 +34,8 @@ export function tradeBudget(accounts:Debt[],funds:string,confirmed:boolean,confi
 function validate(series:TradeSeries){
  if(!series||! /^[A-Z0-9.\-]{1,24}$/.test(series.symbol)||typeof series.source!=='string'||!series.source.trim()||series.source.length>200||
  !/^[A-Z]{3}$/.test(series.currency)||!Array.isArray(series.candles)||series.candles.length<40||series.candles.length>MAX_CANDLES)return invalid();
- const c=series.candles;
- for(let i=0;i<c.length;i++){const x=c[i];if(!date(x.date)||!finite(x.open)||!finite(x.close)||x.open<=0||x.close<=0||x.open>1e9||x.close>1e9||i>0&&x.date<=c[i-1].date)return invalid();}
+ const c=series.candles.map(x=>({...x,date:typeof x.date==='string'&&/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/.test(x.date)?x.date.slice(0,10):x.date}));
+ for(let i=0;i<c.length;i++){const x=c[i];if(!date(x.date)||!finite(x.open)||!finite(x.close)||x.open<=0||x.close<=0||x.open>1e9||x.close>1e9||i>0&&Date.parse(x.date)-Date.parse(c[i-1].date)!==86400000)return invalid();}
  if(typeof series.asOf!=='string'||!date(series.asOf.slice(0,10))||series.asOf.slice(0,10)!==c.at(-1)!.date)return invalid();
  return c;
 }
@@ -55,23 +55,34 @@ function evaluate(strategy:Strategy,c:Candle[],start:number,end:number,costBps:n
  const n=values.length,wins=values.filter(v=>v>0).length;
  return {strategy,samples:n,wins,historicalWinRate:n>=MIN_HOLDOUT?wins/n:null,lower95:n>=MIN_HOLDOUT?wilson(wins,n):null,meanNetReturn:n?mean(values):null,worstNetReturn:n?Math.min(...values):null,signal:signal(strategy,c,c.length-1)};
 }
-export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number,now=Date.now()):TradeAssessment{
+export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number,now=Date.now(),paperTrades:PaperTrade[]=[]):TradeAssessment{
  const c=validate(series);
  if(!finite(costBps)||costBps<1||costBps>500||!finite(now)||!Object.values(budget).every(v=>finite(v)&&v>=0)||budget.paperAllocation>Math.min(500,budget.availableFunds*.05+.01)||budget.highestApr>200)return invalid();
  const latest=c.at(-1)!.date,age=now-Date.parse(latest);
  if(age<86400000)return invalid(); // only fully elapsed UTC daily sessions
- const split=Math.floor(c.length*.65);
+ const split=Math.floor(c.length*.45),calibrationEnd=Math.floor(c.length*.65);
  // Pick one strategy using only earlier observations, then evaluate exactly
  // that frozen choice on the later holdout; never optimize on holdout.
  const training=STRATEGIES.map(s=>evaluate(s,c,29,split,costBps)).filter(x=>x.samples>=10&&x.meanNetReturn!==null);
  training.sort((a,b)=>b.meanNetReturn!-a.meanNetReturn!);
  const selected=training[0]?.strategy??null;
- const holdout=selected?evaluate(selected,c,split,c.length,costBps):null;
- const alternate=training[1]?evaluate(training[1].strategy,c,split,c.length,costBps):null;
+ const holdout=selected?evaluate(selected,c,calibrationEnd,c.length,costBps):null;
+ const alternate=training[1]?evaluate(training[1].strategy,c,calibrationEnd,c.length,costBps):null;
+ const calibration=selected?evaluate(selected,c,split,calibrationEnd,costBps):null;
+ // A simple smoothed conditional-frequency predictor is fit only on the
+ // middle calibration segment. Holdout checks reliability, never adjusts p.
+ const p=calibration&&calibration.samples>=20?(calibration.wins+1)/(calibration.samples+2):null;
+ const observed=holdout&&holdout.samples>=MIN_HOLDOUT?holdout.wins/holdout.samples:null;
+ const brier=p!==null&&observed!==null?observed*(1-p)**2+(1-observed)*p**2:null;
+ const estimatedProbability=p!==null&&observed!==null&&brier!==null&&brier<.25&&Math.abs(p-observed)<=.10&&holdout?.signal&&age<=7*86400000?p:null;
+ // Forward paper outcomes may veto a historically favorable strategy;
+ // never mix synthetic or later outcomes into its historical holdout.
+ const prior=paperTrades.filter(t=>t.state==='closed'&&t.symbol===series.symbol&&t.source===series.source&&t.currency===series.currency&&t.strategy===selected&&t.costBps===costBps&&date(t.exitDate)&&t.exitDate<=latest&&finite(t.netReturn));
+ const priorPass=prior.length<10||mean(prior.map(t=>t.netReturn!))>0;
  const debtHurdle=budget.highestApr/100*HORIZON/365;
- const qualifies=!!holdout&&holdout.samples>=MIN_HOLDOUT&&holdout.lower95!==null&&holdout.lower95>.5&&holdout.meanNetReturn!==null&&holdout.meanNetReturn>Math.max(0,debtHurdle)&&holdout.signal&&budget.paperAllocation>0&&age<=7*86400000&&budget.highestApr<20;
- const reason=qualifies?'Historical candidate qualifies for paper review only; historical frequencies are not a calibrated forecast.':'No qualified paper candidate: check held-out evidence, costs, current signal, data age, available funds and debt hurdle.';
- return {schema:1,symbol:series.symbol,asOf:latest,source:series.source,quoteCurrency:series.currency,costBps,budget,primary:qualifies?'paper-review':'no-trade',strategy:selected,holdout,alternative:alternate,reason};
+ const qualifies=priorPass&&!!holdout&&holdout.samples>=MIN_HOLDOUT&&holdout.lower95!==null&&holdout.lower95>.5&&holdout.meanNetReturn!==null&&holdout.meanNetReturn>Math.max(0,debtHurdle)&&holdout.signal&&budget.paperAllocation>0&&age<=7*86400000&&budget.highestApr<20;
+ const reason=qualifies?'Historical candidate qualifies for paper review only; estimates are uncertain.':!priorPass?'Recent forward paper results are unfavorable; no trade.':'No qualified paper candidate: check held-out evidence, costs, current signal, data age, available funds and debt hurdle.';
+ return {schema:1,symbol:series.symbol,asOf:latest,source:series.source,quoteCurrency:series.currency,costBps,budget,primary:qualifies?'paper-review':'no-trade',strategy:selected,holdout,alternative:alternate,estimatedProbability,validationBrier:brier,priorPaperSamples:prior.length,reason};
 }
 export function createPaperTrade(assessment:TradeAssessment,id:string,existing:PaperTrade[],now=Date.now()):PaperTrade{
  if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||assessment.primary!=='paper-review'||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
@@ -95,5 +106,5 @@ export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Dat
 }
 export function summarizeTradeResearch(a:TradeAssessment,trades:PaperTrade[]):TradeResearchSummary{
  const closed=trades.filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.strategy===a.strategy&&t.costBps===a.costBps&&finite(t.netReturn));
- return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
+ return {schema:1,symbol:a.symbol,asOf:a.asOf,strategy:a.strategy,holdoutSamples:a.holdout?.samples??0,historicalWinRate:a.holdout?.historicalWinRate??null,lower95:a.holdout?.lower95??null,estimatedProbability:a.estimatedProbability,validationBrier:a.validationBrier,paperClosed:closed.length,paperWins:closed.filter(t=>t.netReturn!>0).length,meanPaperReturn:closed.length?mean(closed.map(t=>t.netReturn!)):null,decision:a.primary};
 }
