@@ -11,21 +11,20 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  const [funds,setFunds]=useState(''),[cost,setCost]=useState('30'),[confirmed,setConfirmed]=useState(false),[noDebt,setNoDebt]=useState(false);
  const [assessment,setAssessment]=useState<TradeAssessment|null>(null),[message,setMessage]=useState(''),[note,setNote]=useState(''),[url,setUrl]=useState('');
  const [reviewed,setReviewed]=useState(false);
- const stale=assessment&&(assessment.symbol!==series?.symbol||assessment.asOf!==series?.candles.at(-1)?.date||assessment.source!==series?.source||assessment.quoteCurrency!==series?.currency);
+ const stale=assessment&&(assessment.symbol!==series?.symbol||assessment.asOf!==series?.candles.at(-1)?.date.slice(0,10)||assessment.source!==series?.source||assessment.quoteCurrency!==series?.currency);
  const field='mt-1 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-[16px]';
  function analyze(){
   setMessage('');setAssessment(null);
   try{
    if(currency!=='ZAR'||needsCurrencyReview||!series||!/(Kraken|Coinbase)/i.test(series.source)||!/USD$/.test(series.symbol))throw Error('This first edition supports verified daily crypto spot-pair histories from Kraken or Coinbase and a ZAR workspace. Load a market first.');
-   const budget=tradeBudget(accounts,funds,confirmed,noDebt),a=assessTrade(series,budget,Number(cost));
-   const next=settlePaperTrades(trades,series);
+   const budget=tradeBudget(accounts,funds,confirmed,noDebt),next=settlePaperTrades(trades,series),a=assessTrade(series,budget,Number(cost),Date.now(),next);
    setAssessment(a);onJournal(next);onSummary(summarizeTradeResearch(a,next));
   }catch(e){setMessage(e instanceof Error?e.message:'Research unavailable.');}
  }
  function paper(){
   if(!assessment||stale||!series)return;
   try{
-   const current=assessTrade(series,tradeBudget(accounts,funds,confirmed,noDebt),Number(cost));
+   const current=assessTrade(series,tradeBudget(accounts,funds,confirmed,noDebt),Number(cost),Date.now(),trades);
    if(JSON.stringify(current)!==JSON.stringify(assessment))throw Error('Financial or market inputs changed. Reassess before creating a simulation.');
    const next=[...trades,createPaperTrade(current,crypto.randomUUID(),trades)];onJournal(next);onSummary(summarizeTradeResearch(current,next));setMessage('Paper trade recorded. No broker order or real money is involved.');
   }catch(e){setMessage(e instanceof Error?e.message:'Simulation unavailable.');}
@@ -53,7 +52,7 @@ export default function TradeIntelligencePanel({series,accounts,currency,needsCu
  <h3 className="font-bold">{assessment.primary==='no-trade'?'Primary: no trade':'Primary: paper review only'}</h3><p>{assessment.reason}</p>
  {assessment.holdout&&<><p>Earlier-selected strategy: {assessment.holdout.strategy}</p><p>Unseen historical test: {assessment.holdout.wins}/{assessment.holdout.samples} positive net outcomes</p><p>Historical win frequency {pct(assessment.holdout.historicalWinRate)} · approximate lower confidence bound {pct(assessment.holdout.lower95)}</p><p>Average net return {pct(assessment.holdout.meanNetReturn)} · worst observed return {pct(assessment.holdout.worstNetReturn)}</p></>}
  {assessment.alternative&&<details><summary>One alternative strategy (research only)</summary><p>{assessment.alternative.strategy}: {assessment.alternative.samples} historical test outcomes, average {pct(assessment.alternative.meanNetReturn)}.</p></details>}
- <p className="text-muted-foreground">No calibrated future success probability is available. Historical intervals assume observations are independent; market regime changes can invalidate them. ZAR simulated P/L uses constant FX and excludes tax.</p>
+ <p className="text-muted-foreground">Conditional probability estimate: {pct(assessment.estimatedProbability)}. It is withheld unless a separate calibration segment and unseen holdout meet minimum reliability checks. This is not a guarantee or individual-trade confidence. Historical intervals assume independence; markets change. ZAR simulated P/L uses constant FX and excludes tax.</p>
  {assessment.primary==='paper-review'&&<button type="button" onClick={paper} className="min-h-11 w-full rounded-xl border border-border font-semibold">Record future paper trade</button>}
  </div>}
  <details className="rounded-xl border border-border p-3 text-xs"><summary className="font-semibold">Paper execution journal ({trades.length})</summary>
