@@ -40,13 +40,20 @@ test('paper trades never fill retrospectively, preserve source and settle once a
  const [closed]=settlePaperTrades([p],completed,now+7*DAY);
  assert.equal(closed.state,'closed');assert.equal(closed.entryDate,'2026-12-02');assert.equal(closed.exitDate,'2026-12-06');
  assert.deepEqual(settlePaperTrades([closed],completed,now+7*DAY),[closed]);
- const s=summarizeTradeResearch(a,[closed]);assert.equal(s.paperClosed,1);assert.equal(s.paperWins,1);
+ assert.equal(summarizeTradeResearch(a,[closed]).paperClosed,0);
+ const current=assessTrade(completed,budget,30,now+7*DAY,[closed]);const s=summarizeTradeResearch(current,[closed]);assert.equal(s.paperClosed,1);assert.equal(s.paperWins,1);
 });
 test('forward losses veto a favorable historical setup, without changing the holdout probability',()=>{
  const series=fixture(),b=tradeBudget([{...debt[0],apr:'5'}],'500',true,false);
  const original=assessTrade(series,b,30,now);
- const outcomes=Array.from({length:10},(_,i)=>({...createPaperTrade(original,'paper-'+i,[],now),state:'closed',exitDate:'2026-11-30',netReturn:-.01}));
+ const day=n=>new Date(now+n*DAY).toISOString().slice(0,10);
+ const outcomes=Array.from({length:10},(_,i)=>{
+  const start=-70+i*6,entry=100,exit=99,cost=.003,netReturn=exit/entry*(1-cost)/(1+cost)-1;
+  return {...createPaperTrade(original,'paper-'+i,[],now),signalDate:day(start-2),eligibleEntryDate:day(start),state:'closed',entryDate:day(start),exitDate:day(start+4),entry,exit,netReturn,simulatedPnl:Math.round(b.paperAllocation*netReturn*100)/100};
+ });
  const result=assessTrade(series,b,30,now,outcomes);
  assert.equal(original.primary,'paper-review');assert.equal(result.primary,'no-trade');assert.equal(result.priorPaperSamples,10);
  assert.equal(result.estimatedProbability,original.estimatedProbability);
+ assert.throws(()=>assessTrade(series,b,30,now,[{...outcomes[0],netReturn:10}]));
+ assert.throws(()=>assessTrade(series,b,30,now,[outcomes[0],{...outcomes[0],id:'duplicate-period'}]));
 });
