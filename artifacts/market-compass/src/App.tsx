@@ -1011,7 +1011,7 @@ function Markets({ data, setData }: { data: WorkspaceData; setData: Dispatch<Set
         setData(old=>({...old,drafts:[draft,...old.drafts]}));
       }}
     /></Suspense>
-    <TradeIntelligencePanel series={activeSeries} accounts={data.accounts} currency={data.currency} needsCurrencyReview={data.currencyReviewRequired}
+    <TradeIntelligencePanel privateEnabled={data.desktopAi.enabled} privateUrl={data.desktopAi.url} privateToken={data.desktopAi.token} series={activeSeries} accounts={data.accounts} currency={data.currency} needsCurrencyReview={data.currencyReviewRequired}
       trades={data.paperTrades??EMPTY_PAPER_TRADES} onSave={(expected,paperTrades,tradeResearchSummary)=>setData(old=>(old.paperTrades??EMPTY_PAPER_TRADES)===expected?{...old,paperTrades,tradeResearchSummary}:old)}
       research={data.tradeResearch??[]} onResearch={record=>setData(old=>({...old,tradeResearch:[...(old.tradeResearch??[]),record].slice(0,50)}))}/>
     <LiveCryptoQuotes dataSaver={dataSaver} currency={data.currency} privateToken={data.desktopAi.token} privateEnabled={data.desktopAi.enabled} />
