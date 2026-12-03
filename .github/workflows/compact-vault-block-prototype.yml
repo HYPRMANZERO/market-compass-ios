@@ -25,3 +25,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck:libs
       - run: pnpm --filter @workspace/market-compass run typecheck
+      - name: Compile browser-only synthetic fixture
+        if: runner.os == 'Windows'
+        run: pnpm --filter @workspace/market-compass exec esbuild ../../tests/compact-vault-browser-fixture.ts --bundle --format=esm --platform=browser --outfile=../../.cv-browser-test.js
+      - name: Real IndexedDB browser transaction gate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CV_BROWSER = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          if (!(Test-Path $env:CV_BROWSER)) { throw 'Edge unavailable' }
+          node scripts/test-compact-vault-browser.mjs .cv-browser-test.js
