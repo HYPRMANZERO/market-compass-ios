@@ -1,25 +1,15 @@
-import { useState } from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {useLocation} from 'wouter';
+import {mountBuildTracker} from './buildTrackerView.js';
+import './buildTracker.css';
 const KEY='mc:personal:build-tracker-url:v1';
-function validUrl(value:string):string {
-  try {
-    const url=new URL(value.trim());
-    if(url.protocol!=='https:' || !url.hostname.endsWith('.ts.net') || url.port!=='8443' || url.username || url.password || url.pathname!=='/' || url.search || url.hash) return '';
-    return url.origin+'/';
-  } catch { return ''; }
-}
+function validUrl(value:string):string{try{const u=new URL(value.trim());return u.protocol==='https:'&&u.hostname.endsWith('.ts.net')&&u.port==='8443'&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash?u.origin+'/':''}catch{return ''}}
 export default function BuildTrackerPage(){
-  const [saved,setSaved]=useState(()=>{try{return validUrl(localStorage.getItem(KEY)||'')}catch{return ''}});
-  const [draft,setDraft]=useState(saved);
-  const [error,setError]=useState('');
-  const [refresh,setRefresh]=useState(0);
-  const save=()=>{const next=validUrl(draft);if(!next){setError('Enter the private HTTPS Tailscale tracker URL on port 8443.');return;}try{localStorage.setItem(KEY,next)}catch{}setSaved(next);setError('');setRefresh(n=>n+1)};
-  return <section className="mx-auto max-w-6xl space-y-4" data-testid="personal-build-tracker">
-    <div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Engineering · Personal only</p><h1 className="text-2xl font-bold">Build Tracker</h1><p className="text-sm text-muted-foreground">Live build evidence from your private Compass host. Requires your authorised Tailscale connection. No engineering data is hosted on GitHub Pages.</p></div>
-    <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();save()}}>
-      <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">Private tracker URL<input type="url" className="w-full rounded-xl border border-border bg-background p-2" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="https://your-host.your-tailnet.ts.net:8443/" required /></label>
-      <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-primary-foreground">Connect</button>
-    </form>
-    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-    {saved&&<><div className="flex flex-wrap gap-3 text-sm"><a href={saved} target="_blank" rel="noopener noreferrer" className="underline">Open standalone tracker</a><button type="button" className="underline" onClick={()=>setRefresh(n=>n+1)}>Reload tracker</button><button type="button" className="underline" onClick={()=>{try{localStorage.removeItem(KEY)}catch{}setSaved('');setDraft('')}}>Disconnect</button></div><iframe key={refresh} title="Private Compass Build Tracker" src={saved} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" className="w-full rounded-xl border border-border bg-background" style={{height:'min(75dvh, 950px)',minHeight:480}}/><p className="text-xs text-muted-foreground">If your browser blocks the private network frame, open the standalone tracker instead.</p></>}
-  </section>
+ const [,navigate]=useLocation();const root=useRef<HTMLDivElement>(null);
+ const [saved,setSaved]=useState(()=>{try{return validUrl(localStorage.getItem(KEY)||'')}catch{return ''}});
+ const [draft,setDraft]=useState(saved),[editing,setEditing]=useState(!saved),[error,setError]=useState('');
+ useEffect(()=>{document.documentElement.classList.add('cbt-lock');return()=>document.documentElement.classList.remove('cbt-lock')},[]);
+ useEffect(()=>{if(editing||!saved||!root.current)return;return mountBuildTracker(root.current,{exit:()=>navigate('/'),settings:()=>{setDraft(saved);setEditing(true)},standaloneUrl:saved,load:async()=>{const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(new URL('api/status',saved),{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal,referrerPolicy:'no-referrer'});if(!r.ok)throw Error('Private tracker unavailable');return await r.json()}finally{window.clearTimeout(timer)}}})},[saved,editing,navigate]);
+ function connect(){const next=validUrl(draft);if(!next){setError('Enter a private HTTPS Tailscale tracker URL on port 8443.');return}try{localStorage.setItem(KEY,next)}catch{}setSaved(next);setEditing(false);setError('')}
+ return <div className="cbt-overlay" data-testid="personal-build-tracker">{editing?<section className="cbt"><header className="cbt-header"><button type="button" className="cbt-back" onClick={()=>navigate('/')}>‹ Back</button><div className="cbt-brand"><div className="cbt-kicker">COMPASS / ENGINEERING</div><h1>Build Tracker</h1></div></header><form className="cbt-config" onSubmit={e=>{e.preventDefault();connect()}}><h2>Private connection</h2><p className="cbt-muted">Connect to your authorised Tailscale host. Build data stays on your private network.</p><label>Tracker URL<input className="cbt-input" type="url" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="https://your-host.your-tailnet.ts.net:8443/" required/></label>{error&&<p role="alert" className="cbt-status-B">{error}</p>}<button className="cbt-button" type="submit">Connect</button>{saved&&<button type="button" className="cbt-button" onClick={()=>setEditing(false)}>Cancel</button>}</form></section>:<div ref={root}/>}</div>
 }
