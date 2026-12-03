@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import PagedRows from './PagedRows';
 import {IonCard,IonAccordionGroup,IonAccordion,IonItem,IonLabel} from '@ionic/react';
 import type {LocalFinanceDocument} from '@/lib/localFinanceDocs';
 import {EXPENSE_CATEGORIES,salaryCycle,type ExpenseEntry,type ExpenseCategory} from '@/lib/monthlyExpenses';
@@ -118,11 +119,11 @@ export default function SpendingPortfolio({entries,documents,currency}:Props){
           </IonLabel>
         </IonItem>
         <div slot="content" className="space-y-2 border-t border-border bg-card px-3 py-3">
-          {group.items.map(item=><div key={item.id} className="flex items-start justify-between gap-3 text-[11px]">
+          <PagedRows key={period+'|'+account+'|'+group.category} items={group.items} label="category transactions" render={item=><div key={item.id} className="flex items-start justify-between gap-3 text-[11px]">
             <div className="min-w-0"><span className="block break-words font-semibold">{maskDocumentPII(item.description)}</span>
               <span className="block text-muted-foreground">{item.date} · {item.kind==='debt-payment'?'Debt repayment':'Expense'} · {maskDocumentPII(documents.find(doc=>doc.id===sourceId(item,documents))?.label??item.paidVia).slice(0,50)}</span>
             </div><strong className="shrink-0">{zar(item.amount)}</strong>
-          </div>)}
+          </div>}/>
         </div>
       </IonAccordion>)}
       </IonAccordionGroup>
