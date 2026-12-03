@@ -3,6 +3,7 @@
  * publish a new head retaining its predecessor. No OS disk changes.
  */
 import {BLOCK_BYTES,MAX_ARCHIVE_BYTES} from './compactVaultBlocks.ts';
+import {browserDeviceHints,chooseResourceBudget,createBlockCache,cooperativeWork,type DeviceHints} from './compactVaultResources.ts';
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const MAX_RECORDS=256,MAX_BLOCKS=512,MAX_MANIFEST=512*1024,MAX_CHANGES=64;
 const ID=/^[0-9a-f]{32}$/,HASH=/^[0-9a-f]{64}$/;
@@ -84,7 +85,7 @@ async function makeHead(manifest:Manifest,key:CryptoKey,salt:Uint8Array):Promise
  const identity=id(),nonce=random(12);
  return {version:1,id:identity,salt:salt.slice(),nonce,cipher:await encrypt(key,nonce,aad('manifest',salt,identity),bytes)};
 }
-export async function openCompactJournal(backend:JournalBackend,password:string,snapshot:'current'|'previous'='current'){
+export async function openCompactJournal(backend:JournalBackend,password:string,snapshot:'current'|'previous'='current',hints:DeviceHints=browserDeviceHints()){
  if(snapshot!=='current'&&snapshot!=='previous')return fail();
  let current=await backend.state();if(!current.head&&current.previous)return fail();
  const selected=snapshot==='previous'?current.previous:current.head;
@@ -93,18 +94,22 @@ export async function openCompactJournal(backend:JournalBackend,password:string,
  const salt=selected?.salt.slice()??random(16),key=await derive(password,salt);
  let manifest:Manifest=selected?await readManifest(selected,key,salt):{version:1,records:[]};
  let busy=false,closed=false;
+ let budget=chooseResourceBudget(hints);const blockCache=createBlockCache(budget.cacheBytes);
+ function setResourceHints(next:DeviceHints){check();budget=chooseResourceBudget(next);blockCache.resize(budget.cacheBytes);return {...budget};}
  const check=()=>{if(closed)throw Error('Journal session is closed.');};
- async function readBlock(ref:Ref){
-  check();const b=await backend.block(ref.id);
+ async function readBlock(ref:Ref,fresh=true){
+  check();if(!fresh){const cached=blockCache.get(ref.id);if(cached)return cached;}
+  const b=await backend.block(ref.id);
   if(!b||b.id!==ref.id||!(b.nonce instanceof Uint8Array)||b.nonce.length!==12||!(b.cipher instanceof Uint8Array)||!int(b.cipher.length,17,ref.length+16))return fail();
   const raw=await unpack(await decrypt(key,b.nonce,aad('block',salt,ref.id,ref.codec+'|'+ref.length),b.cipher),ref);
-  if(await digest(raw)!==ref.hash)return fail();return raw;
+  if(await digest(raw)!==ref.hash)return fail();check();if(!fresh)blockCache.put(ref.id,raw);return raw;
  }
- async function audit(m:Manifest){for(const r of m.records)for(const b of r.blocks)await readBlock(b);}
- async function* blocks(name:string){check();const r=manifest.records.find(x=>x.name===name);if(!r)throw Error('Journal record not found.');for(const b of r.blocks){check();yield await readBlock(b);}}
+ async function audit(m:Manifest){const checkpoint=cooperativeWork(budget);for(const r of m.records)for(const b of r.blocks){await checkpoint();await readBlock(b,true);}}
+ async function* blocks(name:string){check();const r=manifest.records.find(x=>x.name===name);if(!r)throw Error('Journal record not found.');const checkpoint=cooperativeWork(budget);for(const b of r.blocks){check();await checkpoint();yield await readBlock(b,false);}}
  async function update(changes:ReadonlyMap<string,Blob|null>){
   check();if(snapshot==='previous')throw Error('Previous snapshot is read-only.');if(busy)throw Error('Journal update already running.');busy=true;
   try{
+   const checkpoint=cooperativeWork(budget);
    if(!(changes instanceof Map)||changes.size>MAX_CHANGES)return fail();
    const next=new Map(manifest.records.map(r=>[r.name,r]));
    let total=manifest.records.reduce((n,r)=>n+r.length,0);
@@ -120,7 +125,7 @@ export async function openCompactJournal(backend:JournalBackend,password:string,
    for(const [name,source] of changes){
     if(source===null)continue;const refs:Ref[]=[];
     for(let i=0;i<source.size;i+=BLOCK_BYTES){
-     check();const raw=new Uint8Array(await source.slice(i,i+BLOCK_BYTES).arrayBuffer()),hash=await digest(raw),identity=hash+'|'+raw.length;
+     check();await checkpoint();const raw=new Uint8Array(await source.slice(i,i+BLOCK_BYTES).arrayBuffer()),hash=await digest(raw),identity=hash+'|'+raw.length;
      const old=cache.get(identity);
      if(old){if(!verified.has(old.id)){await readBlock(old);verified.add(old.id);}refs.push(old);reused++;continue;}
      const packed=await pack(raw),ref:Ref={id:id(),hash,length:raw.length,codec:packed.codec},nonce=random(12);
@@ -137,7 +142,7 @@ export async function openCompactJournal(backend:JournalBackend,password:string,
    }
    const head=await makeHead(proposal,key,salt);check();
    if(!await backend.commit(current.head?.id??null,head,pending))throw Error('Journal changed in another session. Reopen before saving.');
-   current={head,previous:current.head};manifest=proposal;
+   current={head,previous:current.head};manifest=proposal;blockCache.clear();
    return {changed:true,newBlocks:pending.length,reusedBlocks:reused,head:head.id};
   }finally{busy=false;}
  }
@@ -151,8 +156,8 @@ export async function openCompactJournal(backend:JournalBackend,password:string,
    const keep=new Set([...manifest.records,...(previous?.records??[])].flatMap(r=>r.blocks.map(b=>b.id)));
    check();const removed=await backend.compact(current.head.id,current.previous?.id??null,keep);
    if(removed===null)throw Error('Journal changed. Compaction cancelled.');
-   return {removed,retained:keep.size};
+   blockCache.clear();return {removed,retained:keep.size};
   }finally{busy=false;}
  }
- return {readOnly:snapshot==='previous',list:()=>{check();return manifest.records.map(({name,length})=>({name,length}));},blocks,update,compact,audit:()=>{check();return audit(manifest);},close:()=>{closed=true;manifest={version:1,records:[]};}};
+ return {readOnly:snapshot==='previous',setResourceHints,resourceStats:()=>{check();return {budget:{...budget},cache:blockCache.stats()};},list:()=>{check();return manifest.records.map(({name,length})=>({name,length}));},blocks,update,compact,audit:()=>{check();return audit(manifest);},close:()=>{closed=true;blockCache.close();manifest={version:1,records:[]};}};
 }
