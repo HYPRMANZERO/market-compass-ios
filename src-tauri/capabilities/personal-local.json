@@ -1,0 +1,10 @@
+{
+  "identifier": "personal-local",
+  "description": "Local bundled Compass window only, no filesystem or shell plugin.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-recognize-pdf-page"
+  ]
+}
