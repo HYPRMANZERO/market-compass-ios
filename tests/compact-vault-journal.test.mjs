@@ -89,3 +89,18 @@ test('explicit deletion, empty records and closed sessions are handled safely',a
  assert.deepEqual(await read(previous,'one'),text('one'));
  j.close();assert.throws(()=>j.list(),/closed/);await assert.rejects(j.update(map(['zero',null])),/closed/);
 });
+
+test('read cache reduces repeat reads, pressure evicts it, audit still reads storage',async()=>{
+ const b=new MemoryBackend(),j=await openCompactJournal(b,password,'current',{memoryGiB:2,logicalProcessors:2});
+ let reads=0;const original=b.block.bind(b);b.block=async id=>{reads++;return original(id);};
+ await j.update(map(['ledger',blob('cached-record')]));
+ assert.deepEqual(await read(j,'ledger'),text('cached-record'));assert.equal(reads,1);
+ assert.deepEqual(await read(j,'ledger'),text('cached-record'));assert.equal(reads,1);
+ assert.equal(j.resourceStats().cache.blocks,1);
+ j.setResourceHints({hidden:true});assert.equal(j.resourceStats().cache.bytes,0);
+ await read(j,'ledger');assert.equal(reads,2);assert.equal(j.resourceStats().cache.bytes,0);
+ j.setResourceHints({memoryGiB:2,logicalProcessors:2});await read(j,'ledger');assert.equal(reads,3);
+ [...b.store.values()][0].cipher[0]^=1;
+ await assert.rejects(j.audit());assert.equal(reads,4);
+ j.close();assert.throws(()=>j.resourceStats());
+});
