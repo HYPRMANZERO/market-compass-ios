@@ -255,7 +255,7 @@ export async function restoreWorkspaceAuthority(expected:WorkspaceAuthority,reco
    if(state.kind!=='legacy'||!sameRecord(state.record,expected.record))throw Error('Workspace changed; restore cancelled.');
    if(state.record)store.add(state.record,'workspace-restore-rollback-'+crypto.randomUUID());
   }else{
-   if(state.kind!==expected.kind||!sameJournalAuthority(state.pointer,expected.pointer))throw Error('Workspace authority changed; restore cancelled.');
+   if(state.kind==='legacy'||state.kind!==expected.kind||!sameJournalAuthority(state.pointer,expected.pointer))throw Error('Workspace authority changed; restore cancelled.');
    if(state.kind==='conflict'){
     if(expected.kind!=='conflict'||!sameRecord(state.legacy,expected.legacy))throw Error('Conflicting workspace changed; restore cancelled.');
     if(state.legacy)store.add(state.legacy,'workspace-restore-rollback-'+crypto.randomUUID());
