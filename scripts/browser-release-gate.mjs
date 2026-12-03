@@ -402,7 +402,34 @@ async function main(){
     assert.equal(menu.visible,true,'iPhone menu must open an in-app action sheet');
     for(const text of ['View accounts','Add account','Import document','Ask Compass','Markets','Orders & drafts','Spend history','Vault & backup'])
       assert.ok(menu.labels.includes(text),'quick menu missing '+text);
-    await tab.invoke(function(){document.querySelector('button[aria-label="Close Market Compass menu"]')?.click();});
+    if(process.env.VITE_MC_EDITION==='finance'){
+      assert.ok(!menu.labels.includes('Build Tracker'),'Finance must not expose Personal tracker');
+      await tab.invoke(function(){document.querySelector('button[aria-label="Close Market Compass menu"]')?.click();});
+    }else{
+      assert.ok(menu.labels.includes('Build Tracker'),'Personal must expose tracker in menu');
+      await tab.invoke(function(){
+        window.__mcTrackerOriginalFetch=window.fetch;
+        window.fetch=function(resource,init){
+          if(String(resource)==='https://synthetic-test.example.ts.net:8443/api/status'){
+            return Promise.resolve(new Response(JSON.stringify({checkedAt:new Date().toISOString(),financeHold:true,host:{name:'Synthetic host',threads:4,ramFree:1000000000},roadmap:[{section:'Memory',items:[{id:1,title:'Personal, financial, research and outcome partitions with a very long task title',status:'S',note:'Long note for mobile layout validation'}]}],repos:[{name:'Synthetic repo',slug:'market-compass-ios',candidates:[{name:'feature/a-very-long-branch-name-with-no-spaces-for-wrap-validation',sha:'0123456789abcdef'}]}],history:[{at:new Date().toISOString(),type:'task-added',title:'Synthetic task'}]}),{headers:{'Content-Type':'application/json'}}));
+          }
+          return window.__mcTrackerOriginalFetch.call(this,resource,init);
+        };
+        localStorage.setItem('mc:personal:build-tracker-url:v1','https://synthetic-test.example.ts.net:8443/');
+        document.querySelector('[data-testid="menu-build-tracker"]').click();
+      });
+      await waitFor(()=>tab.invoke(function(){return document.querySelector('.cbt-big')?.textContent==='0 / 1';}),'native tracker synthetic response');
+      assert.equal(await tab.invoke(function(){return !!document.querySelector('[data-testid="personal-build-tracker"]')&&!document.querySelector('[data-testid="personal-build-tracker"] iframe')&&!document.querySelector('#mc-backup-controls')&&document.documentElement.classList.contains('cbt-lock');}),true,'tracker must be a dedicated full-screen view with no iframe/vault');
+      await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='Roadmap').click();document.querySelector('.cbt-details summary').click()});
+      await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.cbt-details[open] .cbt-chip');}),'expanded native roadmap');
+      const layout=await tab.invoke(function(){const r=document.querySelector('.cbt'),row=document.querySelector('.cbt-task'),chip=row.querySelector('.cbt-chip'),d=document.querySelector('.cbt-scroll');return {width:r.getBoundingClientRect().width,viewport:innerWidth,noOverflow:document.documentElement.scrollWidth<=innerWidth+1&&d.scrollWidth<=d.clientWidth+1&&chip.getBoundingClientRect().right<=row.getBoundingClientRect().right+1,scroll:getComputedStyle(d).overflowY}});
+      assert.ok(layout.noOverflow&&Math.abs(layout.width-layout.viewport)<=1&&layout.scroll==='auto','native tracker must fit viewport: '+JSON.stringify(layout));
+      await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='History').click()});
+      await expectText(tab,'Activity history','native tracker history');
+      await tab.invoke(function(){document.querySelector('.cbt-back').click();window.fetch=window.__mcTrackerOriginalFetch;delete window.__mcTrackerOriginalFetch;localStorage.removeItem('mc:personal:build-tracker-url:v1')});
+      await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.mc-bs-quick-actions')&&!document.documentElement.classList.contains('cbt-lock');}),'Home restored after tracker');
+      console.log('PASS: Personal native Build Tracker route, synthetic data, mobile width, history and back navigation');
+    }
     await tab.invoke(function(){document.querySelector('.mc-bs-quick-actions button.mc-quick-action')?.click();});
     assert.equal(await tab.invoke(function(){return !!document.querySelector('[aria-label="Account actions"]');}),true,'account options must open directly from Home');
     await tab.invoke(function(){document.querySelector('button[aria-label="Close account actions"]')?.click();});
