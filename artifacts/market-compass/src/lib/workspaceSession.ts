@@ -2,7 +2,7 @@
  * are retained. The caller serializes operations and must never auto-resolve
  * conflicting legacy and journal authorities.
  */
-import {activateJournalAuthority,assertJournalAuthority,decryptWorkspace,encryptWorkspace,readWorkspaceAuthority,writeVaultIfCurrent,type EncryptedRecord,type JournalAuthority,type WorkspaceAuthority} from './localVault.ts';
+import {activateJournalAuthority,assertJournalAuthority,decryptWorkspace,encryptWorkspace,readWorkspaceAuthority,readJournalRollback,writeVaultIfCurrent,type EncryptedRecord,type JournalAuthority,type WorkspaceAuthority} from './localVault.ts';
 import {openIndexedCompactJournalBackend} from './compactVaultIndexedBackend.ts';
 import {openJournalWorkspace,rehearseLegacyMigration} from './compactVaultMigration.ts';
 import {browserDeviceHints} from './compactVaultResources.ts';
@@ -100,8 +100,12 @@ export async function activateWorkspaceJournal(expected:EncryptedRecord,password
 /** Explicit recovery export bypasses authority conflict only to READ the
  * selected preserved version. It never promotes, writes or deletes it.
  */
-export async function prepareAuthorityRecovery(state:WorkspaceAuthority,password:string,which:'journal'|'conflicting-legacy'):Promise<EncryptedRecord>{
+export async function prepareAuthorityRecovery(state:WorkspaceAuthority,password:string,which:'journal'|'conflicting-legacy'|'original-legacy'):Promise<EncryptedRecord>{
  if(state.kind==='legacy')throw Error('No journal recovery is available.');
+ if(which==='original-legacy'){
+  const record=await readJournalRollback(state.pointer);
+  workspace(await decryptWorkspace<unknown>(record,password));return record;
+ }
  if(which==='conflicting-legacy'){
   if(state.kind!=='conflict'||!state.legacy)throw Error('No conflicting encrypted legacy copy.');
   workspace(await decryptWorkspace<unknown>(state.legacy,password));return state.legacy;
