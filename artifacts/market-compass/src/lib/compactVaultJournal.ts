@@ -84,14 +84,18 @@ async function makeHead(manifest:Manifest,key:CryptoKey,salt:Uint8Array):Promise
  const identity=id(),nonce=random(12);
  return {version:1,id:identity,salt:salt.slice(),nonce,cipher:await encrypt(key,nonce,aad('manifest',salt,identity),bytes)};
 }
-export async function openCompactJournal(backend:JournalBackend,password:string){
- let current=await backend.state();if(current.head)validateHead(current.head);if(!current.head&&current.previous)return fail();
- const salt=current.head?.salt.slice()??random(16),key=await derive(password,salt);
- let manifest:Manifest=current.head?await readManifest(current.head,key,salt):{version:1,records:[]};
+export async function openCompactJournal(backend:JournalBackend,password:string,snapshot:'current'|'previous'='current'){
+ if(snapshot!=='current'&&snapshot!=='previous')return fail();
+ let current=await backend.state();if(!current.head&&current.previous)return fail();
+ const selected=snapshot==='previous'?current.previous:current.head;
+ if(snapshot==='previous'&&!selected)throw Error('No previous snapshot is available.');
+ if(selected)validateHead(selected);
+ const salt=selected?.salt.slice()??random(16),key=await derive(password,salt);
+ let manifest:Manifest=selected?await readManifest(selected,key,salt):{version:1,records:[]};
  let busy=false,closed=false;
  const check=()=>{if(closed)throw Error('Journal session is closed.');};
  async function readBlock(ref:Ref){
-  const b=await backend.block(ref.id);
+  check();const b=await backend.block(ref.id);
   if(!b||b.id!==ref.id||!(b.nonce instanceof Uint8Array)||b.nonce.length!==12||!(b.cipher instanceof Uint8Array)||!int(b.cipher.length,17,ref.length+16))return fail();
   const raw=await unpack(await decrypt(key,b.nonce,aad('block',salt,ref.id,ref.codec+'|'+ref.length),b.cipher),ref);
   if(await digest(raw)!==ref.hash)return fail();return raw;
@@ -99,7 +103,7 @@ export async function openCompactJournal(backend:JournalBackend,password:string)
  async function audit(m:Manifest){for(const r of m.records)for(const b of r.blocks)await readBlock(b);}
  async function* blocks(name:string){check();const r=manifest.records.find(x=>x.name===name);if(!r)throw Error('Journal record not found.');for(const b of r.blocks){check();yield await readBlock(b);}}
  async function update(changes:ReadonlyMap<string,Blob|null>){
-  check();if(busy)throw Error('Journal update already running.');busy=true;
+  check();if(snapshot==='previous')throw Error('Previous snapshot is read-only.');if(busy)throw Error('Journal update already running.');busy=true;
   try{
    if(!(changes instanceof Map)||changes.size>MAX_CHANGES)return fail();
    const next=new Map(manifest.records.map(r=>[r.name,r]));
@@ -126,7 +130,11 @@ export async function openCompactJournal(backend:JournalBackend,password:string)
     next.set(name,{name,length:source.size,blocks:refs});
    }
    const proposal=validateManifest({version:1,records:[...next.values()].sort((a,b)=>a.name.localeCompare(b.name))});
-   if(JSON.stringify(proposal)===JSON.stringify(manifest)&&current.head)return {changed:false,newBlocks:0,reusedBlocks:reused,head:current.head.id};
+   if(JSON.stringify(proposal)===JSON.stringify(manifest)&&current.head){
+    const state=await backend.state();
+    if(state.head?.id!==current.head.id)throw Error('Journal changed in another session. Reopen before saving.');
+    return {changed:false,newBlocks:0,reusedBlocks:reused,head:current.head.id};
+   }
    const head=await makeHead(proposal,key,salt);check();
    if(!await backend.commit(current.head?.id??null,head,pending))throw Error('Journal changed in another session. Reopen before saving.');
    current={head,previous:current.head};manifest=proposal;
@@ -134,7 +142,7 @@ export async function openCompactJournal(backend:JournalBackend,password:string)
   }finally{busy=false;}
  }
  async function compact(){
-  check();if(busy||!current.head)throw Error('Journal is busy or has no committed snapshot.');busy=true;
+  check();if(snapshot==='previous')throw Error('Previous snapshot is read-only.');if(busy||!current.head)throw Error('Journal is busy or has no committed snapshot.');busy=true;
   try{
    const state=await backend.state();
    if(state.head?.id!==current.head.id||state.previous?.id!==current.previous?.id)throw Error('Journal changed. Reopen before compaction.');
@@ -146,5 +154,5 @@ export async function openCompactJournal(backend:JournalBackend,password:string)
    return {removed,retained:keep.size};
   }finally{busy=false;}
  }
- return {list:()=>{check();return manifest.records.map(({name,length})=>({name,length}));},blocks,update,compact,audit:()=>{check();return audit(manifest);},close:()=>{closed=true;manifest={version:1,records:[]};}};
+ return {readOnly:snapshot==='previous',list:()=>{check();return manifest.records.map(({name,length})=>({name,length}));},blocks,update,compact,audit:()=>{check();return audit(manifest);},close:()=>{closed=true;manifest={version:1,records:[]};}};
 }
