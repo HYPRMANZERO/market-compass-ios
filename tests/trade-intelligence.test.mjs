@@ -80,11 +80,11 @@ test('forward calibration requires pre-entry evidence and never scores legacy pa
 });
 
 test('experimental forecasts bootstrap evidence when historical model abstains',()=>{
- const a=assessTrade(fixture(180),budget,30,now);
+ const a=assessTrade(fixture(230),budget,30,now);
  assert.equal(a.estimatedProbability,null);assert.equal(a.holdout.signal,true);
  const p=createPaperTrade(a,'bootstrap',[],now);
  assert.equal(p.forecast.version,2);assert.equal(p.forecast.origin,'experimental');assert.equal(p.forecast.probability,.5);
- const completed=fixture(180,.003,now+6*DAY);
+ const completed=fixture(230,.003,now+6*DAY);
  const [closed]=settlePaperTrades([p],completed,now+7*DAY);
  assert.equal(closed.state,'closed');assert.equal(forwardCalibration([closed]).samples,1);
  const next=assessTrade(completed,budget,30,now+7*DAY,[closed]);
