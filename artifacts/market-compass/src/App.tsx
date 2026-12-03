@@ -7,6 +7,7 @@ import { parseCandleCsv } from '@/lib/candles';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 // Load the private AI conversation only when the AI route mounts.
+import BuildTrackerPage from '@/components/BuildTrackerPage';
 import PersonalTaskBoard from '@/components/PersonalTaskBoard';
 import { normalizePersonalTasks, type PersonalTask } from '@/lib/personalTasks';
 import { currentAssistantEdition } from '@/lib/assistantEdition';
@@ -538,6 +539,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
             </div>
             <div className="fin-sheet-list">
               {([{label:'View accounts & debt',href:'/debt',icon:Landmark},{label:'Markets',href:'/markets',icon:Activity},{label:'Spend history',href:'/expenses',icon:ReceiptText},{label:'Orders & drafts',href:'/drafts',icon:FileClock},{label:'Link a bank',href:'/banks',icon:WalletCards},{label:'Ask Compass',href:'/assistant',icon:CircleHelp}] as const).map((item,index)=><button type="button" key={item.href} onClick={()=>{setMenuOpen(false);navigate(item.href);}} className={`fin-sheet-row${index>0?' is-divided':''}`}><span className="fin-menu-icon"><item.icon size={17}/></span><span className="min-w-0 flex-1 truncate">{item.label}</span><ArrowRight size={16} className="shrink-0 text-muted-foreground/60"/></button>)}
+              {!isFinanceEdition() && <button type="button" data-testid="menu-build-tracker" onClick={()=>{setMenuOpen(false);navigate('/build-tracker');}} className="fin-sheet-row is-divided"><span className="fin-menu-icon"><FileClock size={17}/></span><span className="min-w-0 flex-1 truncate">Build Tracker</span><ArrowRight size={16} className="shrink-0 text-muted-foreground/60"/></button>}
               <button type="button" onClick={()=>{setMenuOpen(false);navigate("/");window.requestAnimationFrame(openSettings);}} className="fin-sheet-row is-divided"><span className="fin-menu-icon"><ShieldCheck size={17}/></span><span className="min-w-0 flex-1 truncate">Vault &amp; backup</span><ArrowRight size={16} className="shrink-0 text-muted-foreground/60"/></button>
             </div>
           </section>
@@ -1568,6 +1570,7 @@ function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     <Route path="/drafts"><Drafts data={data} setData={setData} /></Route>
     <Route path="/assistant"><Assistant data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)}/></Route>
     <Route path="/banks"><div className="mx-auto max-w-2xl"><PageIntro eyebrow="Accounts" title="Choose your bank" description="Organize account documents; secure live bank connections are not enabled."/><BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/></div></Route>
+    <Route path="/build-tracker">{isFinanceEdition()?<NotFound/>:<BuildTrackerPage/>}</Route>
     <Route component={NotFound} />
   </Switch><div className="mt-8"><BackupControls vault={vault} /></div></AppShell>
     {importOpen&&<div role="presentation" className="fixed inset-0 z-[75] flex items-end justify-center bg-black/65 px-2 pt-4 pb-[calc(10px+env(safe-area-inset-bottom))] sm:items-center" onClick={()=>{if(window.confirm('Close document review? Any unsaved review progress will be discarded.'))setImportOpen(false);}}>
