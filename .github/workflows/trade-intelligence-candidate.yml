@@ -1,7 +1,7 @@
 name: Compass Trade Intelligence candidate
 on:
   push:
-    branches: ['release/personal-trade-intelligence-20261201']
+    branches: ['release/personal-trade-intelligence-20261201','feat/personal-offline-trade-learning-20261203']
   pull_request:
     branches: ['main']
 permissions:
@@ -23,7 +23,7 @@ jobs:
         run: |
           for i in $(seq 1 10); do
             echo "Research regression pass $i"
-            node --test tests/trade-intelligence.test.mjs
+            node --test tests/trade-intelligence.test.mjs tests/debt-opportunity.test.mjs
           done
       - name: Full shared regression suite
         run: node --test tests/*.test.mjs
