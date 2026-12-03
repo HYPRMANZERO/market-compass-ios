@@ -125,6 +125,7 @@ function useWorkspaceVault() {
   const dataRef=useRef(data);dataRef.current=data;
   const savedData=useRef<WorkspaceData|null>(null);
   const prepared=useRef<{record:EncryptedRecord;data:WorkspaceData}|null>(null);
+  const exportedRecovery=useRef<WorkspaceData|null>(null);
   const writeQueue=useRef<Promise<void>>(Promise.resolve());
   const pending=useRef(0);
   const transition=useRef(false);
@@ -135,7 +136,7 @@ function useWorkspaceVault() {
     sessionRef.current?.close();sessionRef.current=session;
     savedData.current=next;dataRef.current=next;
     const legacy=session.legacyRecord();
-    prepared.current=legacy?{record:legacy,data:next}:null;
+    prepared.current=legacy?{record:legacy,data:next}:null;exportedRecovery.current=null;
     setRestoredData(next);setPassword(entered);setHasVault(true);setHasLegacy(false);
     setSavedAt(session.savedAt);setLastRecord(legacy);setAuthorityKind(session.kind);
     setRecoveryRecord(null);setGeneration(n=>n+1);setError('');
@@ -189,11 +190,13 @@ function useWorkspaceVault() {
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
   };
   const lock=()=>{
-    if(transition.current||pending.current||savedData.current!==dataRef.current){
-      setBackupMessage('Unsaved changes remain. Save or export a recovery backup before locking.');return;
+    if(transition.current||pending.current){setBackupMessage('Wait for encrypted storage operations before locking.');return;}
+    if(savedData.current!==dataRef.current){
+      if(exportedRecovery.current!==dataRef.current){setBackupMessage('Unsaved changes remain. Export a recovery backup before locking.');return;}
+      if(!window.confirm('The current edits were exported as a recovery file but are not committed to the active vault. Verify the file exists before locking. Lock now?'))return;
     }
     const session=sessionRef.current;sessionRef.current=null;session?.close();
-    prepared.current=null;savedData.current=null;setPassword(null);setRestoredData(defaultData);
+    prepared.current=null;exportedRecovery.current=null;savedData.current=null;setPassword(null);setRestoredData(defaultData);
     setLastRecord(null);setSavedAt('');setRecoveryRecord(null);setGeneration(n=>n+1);
   };
   // Every mutation enters the serial queue BEFORE encryption, never after.
@@ -297,6 +300,7 @@ function useWorkspaceVault() {
       // Share immediately from user activation; no preceding asynchronous read.
       const result=await shareVaultToFiles(ready.record);
       if(result==='cancelled'){setBackupMessage('Export cancelled. The encrypted vault remains stored on this device.');return false;}
+      if(ready.data!==savedData.current)exportedRecovery.current=ready.data;
       setBackupMessage(result==='shared'?'Share sheet completed. Verify the backup exists in Files.':'Encrypted backup downloaded; save it to Files if prompted.');
       const updated={...backupSettings,lastExportRequestedAt:new Date().toISOString()};
       persistDailyBackupSettings(updated);setBackupSettings(updated);setDailyBackupPending(false);
@@ -317,7 +321,7 @@ function useWorkspaceVault() {
       install(await openWorkspaceSession(entered),entered);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
   };
-  const prepareRecovery=async(entered:string,which:'journal'|'conflicting-legacy')=>{
+  const prepareRecovery=async(entered:string,which:'journal'|'conflicting-legacy'|'original-legacy')=>{
     setError('');setRecoveryRecord(null);
     try{setRecoveryRecord(await prepareAuthorityRecovery(await readWorkspaceAuthority(),entered,which));}
     catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -379,6 +383,7 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
             <summary className="cursor-pointer font-semibold">Recover preserved CompactVault records</summary>
             <p className="mt-2 leading-5 text-muted-foreground">Enter the password above. Prepare and export the selected encrypted copy before restoring. No recovery action changes the active vault.</p>
             <button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'journal'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare journal recovery</button>
+            <button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'original-legacy'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare original pre-migration backup</button>
             {vault.authorityKind==='conflict'&&<button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'conflicting-legacy'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare conflicting legacy recovery</button>}
             {vault.recoveryRecord&&<button type="button" disabled={busy} onClick={()=>void run(vault.exportRecovery)} className="mt-2 min-h-11 rounded-xl bg-primary px-3 text-primary-foreground">Export prepared recovery</button>}
             {vault.backupMessage&&<p role="status" className="mt-2">{vault.backupMessage}</p>}
