@@ -65,14 +65,14 @@ export default function ReviewedDocumentLedger({
     const proposed=suggestRegionalDocumentClassification(line,region);
     return proposed===null||proposed.category==='unsorted';
   }).length;
-  const suggested=ready.filter(({index})=>{
+  const suggested=(document.ocrUsed?[]:ready).filter(({index})=>{
     const row=draft[index]??initialRow(index);
     // Only fully prepared, unflagged, source-dated rows can be bulk-selected.
     return risks[index]?.bulkSafe===true&&Boolean(row.date&&row.kind&&row.category);
   });
   const selected=document.lines.map((_,i)=>i).filter(i=>draft[i]?.checked&&!applied.has(i));
   const canApply=currency==='ZAR'&&!currencyReviewRequired;
-  const prepared=document.lines.map((_,i)=>({index:i,proposal:preparedDocumentReview(document,i,region)}))
+  const prepared=(document.ocrUsed?[]:document.lines).map((_,i)=>({index:i,proposal:preparedDocumentReview(document,i,region)}))
     .filter((item):item is {index:number;proposal:NonNullable<typeof item.proposal>}=>
       item.proposal!==null&&risks[item.index]?.bulkSafe===true);
   const clearFlaggedSelections=(previous:Record<number,ReviewRow>)=>
@@ -80,7 +80,7 @@ export default function ReviewedDocumentLedger({
       index,risks[Number(index)]?.bulkSafe?row:{...row,checked:false}
     ])) as Record<number,ReviewRow>;
   const selectPrepared=()=>{
-    if(!canApply)return;
+    if(!canApply||document.ocrUsed)return;
     setDraft(old=>{
       const next=clearFlaggedSelections(old);
       for(const {index,proposal} of prepared){
@@ -111,6 +111,7 @@ export default function ReviewedDocumentLedger({
       category:draft[i].category as ExpenseCategory
     }));
     try{
+      if(document.ocrUsed&&!window.confirm('OCR can misread dates, digits and payment direction. I compared every selected row with the original document, including amounts and signs. Continue?'))return;
       assertDocumentApprovalDates(document,decisions);
       const revised=applyReviewedDocumentToLedger(document,entries,decisions,currency);
       if(manualRisks.length>0&&!window.confirm(
@@ -141,6 +142,7 @@ export default function ReviewedDocumentLedger({
       You can prepare clear source-labelled rows together and approve once to record them.
       Source direction is taken from the document's explicitly labelled or signed transactions; check it before approving. Recognized merchants receive a suggested category. Unknown categories stay Unsorted, and you may label them later in Spend. Transfers, refunds and unclear directions need human review; no unapproved row affects your budget.
     </p>
+    {document.ocrUsed&&<p role="alert" className="mt-2 text-xs font-semibold text-amber-700 dark:text-amber-300">Local OCR was used. Verify each selected date, amount and direction against the original PDF. Bulk preparation is disabled.</p>}
     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Unreviewed historical money movements">
       {[
         ['Unreviewed credits',showMoney(pendingCredits)],
