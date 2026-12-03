@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test tests/compact-vault-blocks.test.mjs tests/compact-vault-journal.test.mjs
+      - run: node --test tests/compact-vault-blocks.test.mjs tests/compact-vault-journal.test.mjs tests/compact-vault-resources.test.mjs
       - uses: pnpm/action-setup@v4
         with:
           version: '10'
