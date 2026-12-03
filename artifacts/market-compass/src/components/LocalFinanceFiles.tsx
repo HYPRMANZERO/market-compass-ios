@@ -1,7 +1,8 @@
-import {useRef,useState} from 'react';
+import {useMemo,useRef,useState} from 'react';
+import PagedRows from './PagedRows';
 import HistoricalEarnings from './HistoricalEarnings';
 import FolderDocumentAccess from './FolderDocumentAccess';
-import ReviewedDocumentLedger from './ReviewedDocumentLedger';
+import ReviewedDocumentLedger,{type ReviewRow} from './ReviewedDocumentLedger';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import {detectFinanceDocument,isFinanceReferenceLabel} from '@/lib/vehicleFinance';
 import {classifyDocument,maskDocumentPII} from '@/lib/documentIntelligence';
@@ -61,8 +62,10 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
   // Only ordinal positions and generic failure codes, never filenames,
   // passwords, raw parser exceptions or document bytes.
   const [recoveryFailures,setRecoveryFailures]=useState<ImportRecoveryFailure[]>([]);
-  const safe=documents.map(validateLocalFinanceDocument)
-    .filter((x):x is LocalFinanceDocument=>x!==null);
+  const safe=useMemo(()=>documents.map(validateLocalFinanceDocument)
+    .filter((x):x is LocalFinanceDocument=>x!==null),[documents]);
+  const [reviewDrafts,setReviewDrafts]=useState<Record<string,Record<number,ReviewRow>>>({});
+  const [openedDocuments,setOpenedDocuments]=useState<ReadonlySet<string>>(()=>new Set());
   const [batchProgress,setBatchProgress]=useState({file:0,total:0});
   function nextReview(){
     setPreview(remaining[0]??null);
@@ -285,10 +288,11 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         <h3 className="text-[14px] font-bold">Saved documents</h3>
         <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Open a document to review its extracted information and add approved rows to your Spend ledger.</p>
       </div>
-      {safe.map(document=><details key={document.id} className="rounded-xl border border-border bg-background p-3">
+      <PagedRows items={safe} pageSize={10} label="saved documents" render={document=><details key={document.id} open={openedDocuments.has(document.id)} onToggle={event=>{const open=event.currentTarget.open;setOpenedDocuments(old=>{if(old.has(document.id)===open)return old;const next=new Set(old);if(open)next.add(document.id);else next.delete(document.id);return next;});}} className="rounded-xl border border-border bg-background p-3">
         <summary className="min-h-10 cursor-pointer text-[12px] font-semibold">
           {maskDocumentPII(document.label)} · {document.lines.length} lines
         </summary>
+        {openedDocuments.has(document.id)&&<>
         {document.format==='pdf'&&document.accountProfile?.category==='bank-statement'&&
           document.lines.some(l=>l.date===null&&l.semanticRole!=='balance-reference')&&
           <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] leading-5">
@@ -313,12 +317,12 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
           excerpts are saved to the local encrypted workspace and included
           in subsequent encrypted vault backups.
         </p>
-        <ul className="mt-2 max-h-56 space-y-2 overflow-auto text-[11px]">
-          {document.lines.map((line,index)=><li key={index} className="flex flex-wrap justify-between gap-2">
+        <div className="mt-2 max-h-56 space-y-2 overflow-auto text-[11px]">
+          <PagedRows items={document.lines} label="extracted document lines" render={(line,index)=><div key={index} className="flex flex-wrap justify-between gap-2">
             <span>{lineDateLabel(line)} · {maskDocumentPII(line.label)}<span className="block text-[10px] text-muted-foreground">{roleLabel(line.semanticRole)}{line.runningBalance!==undefined?' · Historical running balance '+money(line.runningBalance):''}</span></span>
             <strong>{money(line.amount)}</strong>
-          </li>)}
-        </ul>
+          </div>}/>
+        </div>
         {documentAppliedIndices(document,ledgerEntries).size>0&&
           document.lines.some((line,i)=>documentAppliedIndices(document,ledgerEntries).has(i)&&
             (isFinanceReferenceLabel(line.label)||line.semanticRole==='contract-term'||line.semanticRole==='balance-reference'))&&
@@ -330,13 +334,16 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         <ReviewedDocumentLedger key={document.id} document={document}
           entries={ledgerEntries} currency={currency} region={region}
           currencyReviewRequired={currencyReviewRequired}
+          reviewDraft={reviewDrafts[document.id]??{}}
+          onReviewDraftChange={action=>setReviewDrafts(old=>({...old,[document.id]:typeof action==='function'?action(old[document.id]??{}):action}))}
           onApply={onApplyEntries}/>
         <button type="button" onClick={()=>{
-          if(window.confirm('Remove only these local excerpts? The original iPhone file and other vault records remain untouched. Already approved Spend entries will remain; remove them separately in Monthly Expenses if needed.'))onRemove(document.id);
+          if(window.confirm('Remove only these local excerpts? The original iPhone file and other vault records remain untouched. Already approved Spend entries will remain; remove them separately in Monthly Expenses if needed.')){onRemove(document.id);setReviewDrafts(old=>{const next={...old};delete next[document.id];return next;});}
         }} className="mt-3 min-h-11 rounded-lg border border-border px-4 text-[12px] font-semibold">
           Remove saved excerpts
         </button>
-      </details>)}
+      </>}
+      </details>}/>
     </section>}
     <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
       Saving does not immediately export a backup. Open Vault &amp; Settings,

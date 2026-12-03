@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {privateTailnetOrigin} from '@/lib/privateTailnetUrl';
+import {compareDebtOpportunity,type DebtComparison} from '@/lib/debtOpportunity';
 import {fetchPublicCandles} from '@/lib/publicMarkets';
 import {assessTrade,tradeBudget,createPaperTrade,settlePaperTrades,summarizeTradeResearch,type TradeSeries,type Debt,type PaperTrade,type TradeAssessment,type TradeResearchSummary} from '@/lib/tradeIntelligence';
 export type TradeResearchRecord={symbol:string;asOf:string;summary:string;sourceUrl:string};
@@ -46,7 +47,10 @@ export default function TradeIntelligencePanel({series:loadedSeries,accounts,cur
  const context=useRef({accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt});context.current={accounts,currency,needsCurrencyReview,trades,funds,cost,confirmed,noDebt};
  useEffect(()=>()=>researchRequest.current?.abort(),[]);
  useEffect(()=>{researchRequest.current?.abort();setOnlineSeries(null);setAssessment(null);},[loadedSeries]);
+ useEffect(()=>{researchRequest.current?.abort();setConfirmed(false);setNoDebt(false);setAssessment(null);},[accounts,currency,needsCurrencyReview]);
  const stale=assessment&&(assessment.symbol!==series?.symbol||assessment.asOf!==series?.candles.at(-1)?.date.slice(0,10)||assessment.source!==series?.source||assessment.quoteCurrency!==series?.currency);
+ let comparison:DebtComparison|null=null;
+ try{if(currency==='ZAR'&&!needsCurrencyReview)comparison=compareDebtOpportunity(accounts,funds,confirmed,noDebt,assessment&&!stale?assessment.holdout:null);}catch{/* Incomplete inputs deliberately produce no comparison. */}
  const field='mt-1 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-[16px]';
  async function researchOnline(){
   if(researchRequest.current||!navigator.onLine||currency!=='ZAR'||needsCurrencyReview)return;
@@ -96,6 +100,15 @@ export default function TradeIntelligencePanel({series:loadedSeries,accounts,cur
  <label className="block text-xs font-semibold">What funds are genuinely available for this analysis (ZAR)?<input className={field} inputMode="decimal" value={funds} onChange={e=>{setFunds(e.target.value);setAssessment(null)}} placeholder="Enter current available funds"/></label>
  <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setAssessment(null)}}/>I reviewed my debt balances, APRs and minimum payments; funds exclude bills, debt payments and emergency reserves.</label>
  {!accounts.length&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={noDebt} onChange={e=>{setNoDebt(e.target.checked);setAssessment(null)}}/>I confirm there are no outstanding debts, rather than missing account records.</label>}
+ {comparison&&<div className="rounded-xl border border-border p-3 space-y-2 text-xs" aria-label="Debt versus market comparison">
+ <h3 className="font-bold">Debt versus paper investment · offline</h3>
+ <p>Same hypothetical capital: <strong>{money(comparison.capital)}</strong> · same {comparison.days}-day horizon.</p>
+ <p>Debt principal potentially reduced: {money(comparison.principalReduced)}</p>
+ <p>Estimated interest avoided: {money(comparison.estimatedInterestAvoided)} · break-even net market return {pct(comparison.breakEvenReturn)}</p>
+ {comparison.unallocated>0&&<p>Unused repayment capital: {money(comparison.unallocated)}</p>}
+ <p>Historical mean simulated market P/L: {comparison.marketMeanPnl===null?'Not assessed':money(comparison.marketMeanPnl)} · worst observed {comparison.marketWorstPnl===null?'Not assessed':money(comparison.marketWorstPnl)}</p>
+ <p className="text-muted-foreground">Simple APR/365 comparison, highest interest balance first, assuming immediate principal reduction and no early-payment fee. Check lender terms. Market figures are historical scenarios, not expected or guaranteed future returns. Constant FX; taxes excluded. No money moves.</p>
+ </div>}
  <label className="block text-xs font-semibold">Estimated execution cost, per side (basis points, including fees and spread/slippage)<input className={field} inputMode="decimal" value={cost} onChange={e=>{setCost(e.target.value);setAssessment(null)}}/></label>
  <button type="button" onClick={analyze} disabled={researchBusy||!series||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl bg-primary font-semibold text-primary-foreground disabled:opacity-40">Analyze and simulate</button>
  <button type="button" onClick={()=>void researchOnline()} disabled={researchBusy||!confirmed||!funds||needsCurrencyReview} className="min-h-12 w-full rounded-xl border border-border font-semibold disabled:opacity-40">{researchBusy?'Researching public candles…':'Research selected market online (one request)'}</button>
@@ -107,12 +120,12 @@ export default function TradeIntelligencePanel({series:loadedSeries,accounts,cur
  {assessment.holdout&&<><p>Earlier-selected strategy: {assessment.holdout.strategy}</p><p>Unseen historical test: {assessment.holdout.wins}/{assessment.holdout.samples} positive net outcomes</p><p>Historical win frequency {pct(assessment.holdout.historicalWinRate)} · approximate lower confidence bound {pct(assessment.holdout.lower95)}</p><p>Average net return {pct(assessment.holdout.meanNetReturn)} · worst observed return {pct(assessment.holdout.worstNetReturn)}</p></>}
  {assessment.alternative&&<details><summary>One alternative strategy (research only)</summary><p>{assessment.alternative.strategy}: {assessment.alternative.samples} historical test outcomes, average {pct(assessment.alternative.meanNetReturn)}.</p></details>}
  <p className="text-muted-foreground">Conditional probability estimate: {pct(assessment.estimatedProbability)}. It is withheld unless a separate calibration segment and unseen holdout meet minimum reliability checks. This is not a guarantee or individual-trade confidence. Historical intervals assume independence; markets change. ZAR simulated P/L uses constant FX and excludes tax.</p>
- <div className="rounded-lg border border-border p-2 space-y-1"><p className="font-semibold">Forward prediction review</p><p>{assessment.forwardCalibration.samples} scored paper outcomes · {assessment.forwardCalibration.wins} positive net outcomes.</p><p>Adaptive probability: {pct(assessment.forwardCalibration.nextProbability)} · {assessment.forwardCalibration.status==='validated'?'Passed sequential checks':assessment.forwardCalibration.status==='unreliable'?'Unreliable; no qualified strategy':'Collecting evidence (30 scored outcomes required)'}</p><p className="text-muted-foreground">Recent sequential Brier loss: {assessment.forwardCalibration.brier===null?'Not enough evidence':assessment.forwardCalibration.brier.toFixed(3)}. Lower is better; a constant 50% forecast scores 0.250. This separate estimate is not a replacement for the historical holdout.</p></div>
+ <div className="rounded-lg border border-border p-2 space-y-1"><p className="font-semibold">Forward prediction review</p><p>{assessment.forwardCalibration.samples} scored paper outcomes · {assessment.forwardCalibration.wins} positive net outcomes.</p><p>Adaptive probability: {pct(assessment.forwardCalibration.nextProbability)} · {assessment.forwardCalibration.status==='validated'?'Passed sequential checks':assessment.forwardCalibration.status==='unreliable'?'Unreliable; no qualified strategy':'Collecting evidence (30 scored outcomes required; experimental forecasts are not validated probabilities)'}</p><p className="text-muted-foreground">Recent sequential Brier loss: {assessment.forwardCalibration.brier===null?'Not enough evidence':assessment.forwardCalibration.brier.toFixed(3)}. Lower is better; a constant 50% forecast scores 0.250. This separate estimate is not a replacement for the historical holdout.</p></div>
  {assessment.holdout?.signal&&<button type="button" onClick={paper} className="min-h-11 w-full rounded-xl border border-border font-semibold">Record future demo-only trade</button>}
  </div>}
  <details className="rounded-xl border border-border p-3 text-xs"><summary className="font-semibold">Paper execution journal ({trades.length})</summary>
  <p className="mt-2">Use Analyze and simulate with fresh candles to settle eligible simulations. The entry is scheduled for a future daily open, not a price already seen.</p>
- {trades.slice(-20).reverse().map(t=><div key={t.id} className="mt-2 border-t border-border pt-2"><strong>{t.symbol} · {t.strategy}</strong><p>{t.state==='closed'?pct(t.netReturn??null)+' net · '+money(t.simulatedPnl??0)+' illustrative P/L':'Pending · '+t.eligibleEntryDate}</p>{t.forecast&&<p>Pre-entry forecast: {pct(t.forecast.probability)}</p>}</div>)}
+ {trades.slice(-20).reverse().map(t=><div key={t.id} className="mt-2 border-t border-border pt-2"><strong>{t.symbol} · {t.strategy}</strong><p>{t.state==='closed'?pct(t.netReturn??null)+' net · '+money(t.simulatedPnl??0)+' illustrative P/L':'Pending · '+t.eligibleEntryDate}</p>{t.forecast&&<p>Pre-entry forecast: {pct(t.forecast.probability)}{t.forecast.version===2?' · '+t.forecast.origin:''}{t.forecast.version===2&&t.forecast.origin==='experimental'?' (unvalidated, scoring only)':''}</p>}</div>)}
  </details>
  <details className="rounded-xl border border-border p-3 text-xs"><summary className="font-semibold">Targeted research discovery</summary>
  <p className="mt-2 text-muted-foreground">External links send only the public market symbol and strategy topic. YouTube videos and hashtag results are leads, not price evidence or automatic learning inputs.</p>

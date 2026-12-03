@@ -78,3 +78,18 @@ test('forward calibration requires pre-entry evidence and never scores legacy pa
  const assessed=assessTrade(fixture(),a.budget,30,now,outcomes);
  assert.equal(assessed.forwardCalibration.samples,36);assert.equal(assessed.estimatedProbability,a.estimatedProbability);
 });
+
+test('experimental forecasts bootstrap evidence when historical model abstains',()=>{
+ const a=assessTrade(fixture(230),budget,30,now);
+ assert.equal(a.estimatedProbability,null);assert.equal(a.holdout.signal,true);
+ const p=createPaperTrade(a,'bootstrap',[],now);
+ assert.equal(p.forecast.version,2);assert.equal(p.forecast.origin,'experimental');assert.equal(p.forecast.probability,.5);
+ const completed=fixture(230,.003,now+6*DAY);
+ const [closed]=settlePaperTrades([p],completed,now+7*DAY);
+ assert.equal(closed.state,'closed');assert.equal(forwardCalibration([closed]).samples,1);
+ const next=assessTrade(completed,budget,30,now+7*DAY,[closed]);
+ const p2=createPaperTrade(next,'bootstrap-next',[closed],now+7*DAY);
+ assert.equal(p2.forecast.origin,'experimental');assert.equal(p2.forecast.probability,2/3);
+ assert.equal(next.estimatedProbability,null);
+ assert.throws(()=>forwardCalibration([{...closed,forecast:{...closed.forecast,origin:'invented'}}]));
+});

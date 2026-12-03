@@ -22,7 +22,7 @@ async function walk(dir) {
 }
 const allow = path => {
   const rel = relative(root, path).split(sep).join('/');
-  return rel === 'index.html' || rel === 'ionic-preview.html' || rel === 'manifest.webmanifest' || rel === 'favicon.svg' ||
+  return rel === 'index.html' || rel === 'ionic-preview.html' || rel === 'manifest.webmanifest' || rel === 'favicon.svg' || rel === 'salary-reminder.ics' ||
     rel.startsWith('icons/') || rel.startsWith('assets/');
 };
 const all = await walk(root);
@@ -31,7 +31,11 @@ if (!publicFiles.some(f => f.endsWith('index.html'))) throw Error('Build is miss
 const assets = publicFiles.filter(f => /assets\/.+\.(?:js|css)$/.test(relative(root, f).replaceAll(sep, '/')));
 if (!assets.some(f => f.endsWith('.js')) || !assets.some(f => f.endsWith('.css'))) throw Error('Build is missing the compiled JavaScript or CSS.');
 const sorted = publicFiles.map(p => './' + relative(root, p).split(sep).join('/')).sort();
-const id = createHash('sha256').update(sorted.join('\n')).digest('hex').slice(0, 16);
+// Hash contents as well as names: an index, manifest or static reminder may
+// change without changing its filename.
+const digest=createHash('sha256');
+for(const name of sorted){digest.update(name+'\0');digest.update(createHash('sha256').update(await readFile(join(root,name))).digest());}
+const id=digest.digest('hex').slice(0,16);
 let source = await readFile(sw, 'utf8');
 if (!source.includes('__PRECACHE_JSON__') || !source.includes('__BUILD_ID__')) throw Error('Service worker placeholders missing.');
 source = source.replace('__PRECACHE_JSON__', JSON.stringify(sorted)).replaceAll('__BUILD_ID__', id);

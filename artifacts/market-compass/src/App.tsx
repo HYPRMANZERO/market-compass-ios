@@ -54,6 +54,7 @@ const SolanaTrackingBar=lazy(()=>import('@/components/SolanaTrackingBar'));
 
 const SpendingPortfolio=lazy(()=>import('@/components/SpendingPortfolio'));
 const MonthlyExpenses=lazy(()=>import('@/components/MonthlyExpenses'));
+const CompactVaultMigrationControl=lazy(()=>import('@/components/CompactVaultMigrationControl'));
 import { DEFAULT_EXPENSE_SETTINGS, type ExpenseEntry, type ExpenseSettings, cycleAnalysis, salaryCycle, cycleCashflowCutIdeas } from '@/lib/monthlyExpenses';
 import DebtAdvisor, { emptyPrivateBudget, type FinancialBaseline, type PrivateBudget } from '@/components/DebtAdvisor';
 import OzowMerchantGateway, { type MerchantRequestRecord } from '@/components/OzowMerchantGateway';
@@ -1533,6 +1534,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="text-[11px] leading-5 text-muted-foreground">Daily snapshots are prepared only when the app is unlocked and open. iPhone exports require your tap and Save to Files. Closing the app pauses scheduling.</p>
         {settings.lastSnapshotDate && <p className="text-[11px] text-muted-foreground">Last daily snapshot: {settings.lastSnapshotDate}</p>}
       </div>}
+      {!isFinanceEdition()&&vault.password&&<Suspense fallback={<p role="status" className="text-xs">Loading CompactVault tools…</p>}><CompactVaultMigrationControl password={vault.password} saving={vault.saving}/></Suspense>}
       {vault.dailyBackupPending && <p role="status" className="text-[12px] font-semibold text-primary">An encrypted backup is ready. Tap Export and save it to Files.</p>}
       {vault.backupMessage && <p role="status" className="text-[12px] text-muted-foreground">{vault.backupMessage}</p>}
       {vault.error && <p role="alert" className="text-[12px] text-destructive">{vault.error}</p>}
