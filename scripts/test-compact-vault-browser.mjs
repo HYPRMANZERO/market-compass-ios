@@ -36,8 +36,8 @@ try{
  const pending=new Map();
  ws.addEventListener('message',e=>{const msg=JSON.parse(e.data);if(!msg.id)return;const p=pending.get(msg.id);if(p){pending.delete(msg.id);msg.error?p.reject(Error(JSON.stringify(msg.error))):p.resolve(msg.result);}});
  function call(method,params){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});}
- const expression='import("/test.js").then(m=>m.runBrowserTest('+JSON.stringify('ci-'+randomUUID())+'))';
- const result=await Promise.race([call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true}),sleep(60000).then(()=>{throw Error('Browser test timeout');})]);
+ const expression='import('+JSON.stringify(origin+'/test.js')+').then(m=>m.runBrowserTest('+JSON.stringify('ci-'+randomUUID())+'))';
+ const result=await Promise.race([call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true}),new Promise((_,reject)=>{const timeout=setTimeout(()=>reject(Error('Browser test timeout')),60000);timeout.unref();})]);
  if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));
  assert.equal(result.result.value?.passed,true);
  console.log(JSON.stringify(result.result.value));
