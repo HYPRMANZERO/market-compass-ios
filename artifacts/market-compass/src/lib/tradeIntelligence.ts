@@ -11,7 +11,7 @@ export type TradeBudget={availableFunds:number;totalDebt:number;highestApr:numbe
 export type Result={strategy:Strategy;samples:number;wins:number;historicalWinRate:number|null;lower95:number|null;meanNetReturn:number|null;worstNetReturn:number|null;signal:boolean};
 export type TradeAssessment={schema:1;symbol:string;asOf:string;source:string;quoteCurrency:string;costBps:number;budget:TradeBudget;primary:'no-trade'|'paper-review';strategy:Strategy|null;holdout:Result|null;alternative:Result|null;estimatedProbability:number|null;validationBrier:number|null;priorPaperSamples:number;forwardCalibration:ForwardCalibration;reason:string};
 export type ForwardCalibration={samples:number;wins:number;brier:number|null;baselineBrier:number|null;meanPredicted:number|null;observedFrequency:number|null;nextProbability:number|null;status:'insufficient'|'unreliable'|'validated'};
-export type PaperTrade={forecast?:{version:1;issuedAt:string;probability:number|null};id:string;symbol:string;source:string;currency:string;strategy:Strategy;signalDate:string;eligibleEntryDate:string;allocation:number;costBps:number;state:'pending'|'closed';entryDate?:string;exitDate?:string;entry?:number;exit?:number;netReturn?:number;simulatedPnl?:number};
+export type PaperTrade={forecast?:{version:1;issuedAt:string;probability:number|null}|{version:2;issuedAt:string;probability:number;origin:'historical'|'adaptive'|'experimental'};id:string;symbol:string;source:string;currency:string;strategy:Strategy;signalDate:string;eligibleEntryDate:string;allocation:number;costBps:number;state:'pending'|'closed';entryDate?:string;exitDate?:string;entry?:number;exit?:number;netReturn?:number;simulatedPnl?:number};
 export type TradeResearchSummary={schema:1;symbol:string;asOf:string;strategy:Strategy|null;totalDebt:number;availableFunds:number;highestApr:number;paperAllocation:number;holdoutSamples:number;historicalWinRate:number|null;lower95:number|null;estimatedProbability:number|null;validationBrier:number|null;paperClosed:number;paperWins:number;meanPaperReturn:number|null;forwardCalibration?:ForwardCalibration;decision:'no-trade'|'paper-review'};
 const invalid=()=>{throw Error('Complete and verify the market history and financial inputs before simulation.');};
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n);
@@ -64,7 +64,7 @@ function validatePaperJournal(trades:PaperTrade[]){
   if(!t||typeof t.id!=='string'||!t.id||t.id.length>120||ids.has(t.id)||! /^[A-Z0-9.-]{1,24}$/.test(t.symbol)||!STRATEGIES.includes(t.strategy)||
   typeof t.source!=='string'||t.source.length>200||! /^[A-Z]{3}$/.test(t.currency)||!date(t.signalDate)||!date(t.eligibleEntryDate)||t.eligibleEntryDate<=t.signalDate||
   !finite(t.costBps)||t.costBps<1||t.costBps>500||!finite(t.allocation)||t.allocation<=0||t.allocation>500||!['pending','closed'].includes(t.state))return invalid();
-  if(t.forecast!==undefined){const f=t.forecast;if(!f||Object.keys(f).sort().join(',')!=='issuedAt,probability,version'||f.version!==1||typeof f.issuedAt!=='string'||!Number.isFinite(Date.parse(f.issuedAt))||new Date(f.issuedAt).toISOString()!==f.issuedAt||Date.parse(f.issuedAt)<Date.parse(t.signalDate)+86400000||Date.parse(f.issuedAt)>=Date.parse(t.eligibleEntryDate)||Date.parse(t.eligibleEntryDate)!==Math.floor(Date.parse(f.issuedAt)/86400000)*86400000+86400000||f.probability!==null&&(!finite(f.probability)||f.probability<0||f.probability>1))return invalid();}
+  if(t.forecast!==undefined){const f=t.forecast;if(!f||!(f.version===1&&Object.keys(f).sort().join(',')==='issuedAt,probability,version'||f.version===2&&Object.keys(f).sort().join(',')==='issuedAt,origin,probability,version'&&['historical','adaptive','experimental'].includes(f.origin)&&finite(f.probability))||typeof f.issuedAt!=='string'||!Number.isFinite(Date.parse(f.issuedAt))||new Date(f.issuedAt).toISOString()!==f.issuedAt||Date.parse(f.issuedAt)<Date.parse(t.signalDate)+86400000||Date.parse(f.issuedAt)>=Date.parse(t.eligibleEntryDate)||Date.parse(t.eligibleEntryDate)!==Math.floor(Date.parse(f.issuedAt)/86400000)*86400000+86400000||f.probability!==null&&(!finite(f.probability)||f.probability<0||f.probability>1))return invalid();}
   ids.add(t.id);
   if(t.state==='pending'){if(pending.has(t.symbol))return invalid();pending.add(t.symbol);continue;}
   if(!date(t.entryDate)||t.entryDate!==t.eligibleEntryDate||!date(t.exitDate)||Date.parse(t.exitDate)-Date.parse(t.entryDate)!==4*86400000||
@@ -133,13 +133,19 @@ export function assessTrade(series:TradeSeries,budget:TradeBudget,costBps:number
 export function createPaperTrade(assessment:TradeAssessment,id:string,existing:PaperTrade[],now=Date.now()):PaperTrade{
  validatePaperJournal(existing);
  if(!finite(now)||now-Date.parse(assessment.asOf)<86400000||now-Date.parse(assessment.asOf)>7*86400000||!assessment.holdout?.signal||!assessment.strategy||!id||existing.length>=200||existing.some(x=>x.id===id||x.symbol===assessment.symbol&&x.state==='pending'))return invalid();
- return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending',forecast:{version:1,issuedAt:new Date(now).toISOString(),probability:assessment.forwardCalibration?.nextProbability??assessment.estimatedProbability}};
+ // Bootstrap learning even when the historical model abstains. Experimental
+ // forecasts are recorded for scoring, never shown as validated probabilities.
+ const eligible=existing.filter(t=>t.state==='closed'&&t.symbol===assessment.symbol&&t.source===assessment.source&&t.currency===assessment.quoteCurrency&&t.strategy===assessment.strategy&&t.costBps===assessment.costBps&&date(t.exitDate)&&t.exitDate<=assessment.asOf&&finite(t.netReturn));
+ const adaptive=assessment.forwardCalibration?.nextProbability??null,historical=assessment.estimatedProbability;
+ const probability=adaptive??historical??(eligible.filter(t=>t.netReturn!>0).length+1)/(eligible.length+2);
+ const origin=adaptive!==null?'adaptive':historical!==null?'historical':'experimental';
+ return {id,symbol:assessment.symbol,source:assessment.source,currency:assessment.quoteCurrency,strategy:assessment.strategy,signalDate:assessment.asOf,eligibleEntryDate:new Date(Math.floor(now/86400000)*86400000+86400000).toISOString().slice(0,10),allocation:assessment.budget.paperAllocation||100,costBps:assessment.costBps,state:'pending',forecast:{version:2,issuedAt:new Date(now).toISOString(),probability,origin}};
 }
 export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Date.now()):PaperTrade[]{
  const c=validate(series);validatePaperJournal(trades);
  // Source identity and signal candle must match. No guessed fills and no
  // settlement using incomplete daily candles or missing historical bars.
- return trades.map(t=>{
+ const next=trades.map(t=>{
   if(t.state!=='pending'||t.symbol!==series.symbol||t.source!==series.source||t.currency!==series.currency)return t;
   const i=c.findIndex(x=>x.date===t.eligibleEntryDate);
   if(i<0||i+HORIZON-1>=c.length||now-Date.parse(c[i+HORIZON-1].date)<86400000)return t;
@@ -148,8 +154,9 @@ export function settlePaperTrades(trades:PaperTrade[],series:TradeSeries,now=Dat
   // separate venue calendar and are not guessed in this first version.
   for(let j=i+1;j<i+HORIZON;j++)if(Date.parse(c[j].date)-Date.parse(c[j-1].date)!==86400000)return t;
   const netReturn=net(entry.open,exit.close,t.costBps);
-  return {...t,state:'closed',entryDate:entry.date,exitDate:exit.date,entry:entry.open,exit:exit.close,netReturn,simulatedPnl:cents(t.allocation*netReturn)};
+  return {...t,state:'closed' as const,entryDate:entry.date,exitDate:exit.date,entry:entry.open,exit:exit.close,netReturn,simulatedPnl:cents(t.allocation*netReturn)};
  });
+ return validatePaperJournal(next);
 }
 export function summarizeTradeResearch(a:TradeAssessment,trades:PaperTrade[]):TradeResearchSummary{
  const closed=validatePaperJournal(trades).filter(t=>t.state==='closed'&&t.symbol===a.symbol&&t.source===a.source&&t.currency===a.quoteCurrency&&t.strategy===a.strategy&&t.costBps===a.costBps&&date(t.exitDate)&&t.exitDate<=a.asOf&&finite(t.netReturn));
