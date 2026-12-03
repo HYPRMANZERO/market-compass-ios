@@ -14,7 +14,7 @@ export type BatchReadOptions={
  existing:readonly LocalFinanceDocument[];label:string;password:string;
  signal?:AbortSignal;
  progress?:(status:{file:number;total:number;page:number;pages:number;stage:string})=>void;
- pdfReader?:(file:File,password:string,opts:{signal?:AbortSignal;onProgress?:(p:PdfProgress)=>void})=>Promise<string>;
+ pdfReader?:(file:File,password:string,opts:{signal?:AbortSignal;onProgress?:(p:PdfProgress)=>void;onOcrPage?:(page:number)=>void})=>Promise<string>;
 };
 export async function importFinanceBatch(files:readonly File[],options:BatchReadOptions):Promise<BatchImportSummary>{
  if(!Array.isArray(files)||!files.length)throw Error('Select one or more financial documents.');
@@ -42,8 +42,9 @@ export async function importFinanceBatch(files:readonly File[],options:BatchRead
   }
   try{
    // Keep a single PDF in memory at once; do not access a folder or path.
+   let ocrUsed=false;
    const text=pdf?await reader(file,options.password,{
-      signal:options.signal,
+      signal:options.signal,onOcrPage:()=>{ocrUsed=true;},
       onProgress:p=>options.progress?.({file:i+1,total:files.length,
         page:p.page,pages:p.total,stage:p.stage})
     }):await file.text();
@@ -57,7 +58,7 @@ export async function importFinanceBatch(files:readonly File[],options:BatchRead
    if(ids.has(id)){result.duplicateCount++;continue;}
    const safeLabel=options.label.trim()||'Financial document '+(i+1);
    options.progress?.({file:i+1,total:files.length,page:0,pages:0,stage:'classifying'});
-   const draft=extractLocalFinanceDocument(file.name,text,safeLabel,{id});
+   const draft=extractLocalFinanceDocument(file.name,text,safeLabel,{id,ocrUsed});
    if(!draft.lines.length)throw Error('No reviewed financial facts.');
    ids.add(id);
    result.drafts.push(draft);
