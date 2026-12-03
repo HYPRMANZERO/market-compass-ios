@@ -426,6 +426,17 @@ async function main(){
       assert.ok(layout.noOverflow&&Math.abs(layout.width-layout.viewport)<=1&&layout.scroll==='auto','native tracker must fit viewport: '+JSON.stringify(layout));
       await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='History').click()});
       await expectText(tab,'Activity history','native tracker history');
+      const dockLayout=await tab.invoke(async function(){
+        const dock=document.querySelector('.cbt-tabs'),scroll=document.querySelector('.cbt-scroll'),content=document.querySelector('.cbt-content');
+        const filler=document.createElement('div');filler.style.height='1600px';content.append(filler);
+        const before=dock.getBoundingClientRect();scroll.scrollTop=300;
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const after=dock.getBoundingClientRect(),area=scroll.getBoundingClientRect();
+        const result={buttons:dock.querySelectorAll('button').length,icons:dock.querySelectorAll('svg').length,bottom:after.bottom,viewport:innerHeight,stable:Math.abs(before.top-after.top)<=1,scroll:scroll.scrollTop,separate:area.bottom<=after.top+1,selected:dock.querySelector('[aria-current="page"]')?.textContent};
+        filler.remove();return result;
+      });
+      assert.ok(dockLayout.buttons===4&&dockLayout.icons===4&&Math.abs(dockLayout.bottom-dockLayout.viewport)<=2&&dockLayout.stable&&dockLayout.scroll>=250&&dockLayout.separate&&dockLayout.selected==='History','Compass tracker bottom dock must stay anchored while content scrolls: '+JSON.stringify(dockLayout));
+      console.log('PASS: Compass tracker bottom dock, equal icon tabs and independent scrolling');
       await tab.invoke(function(){document.querySelector('.cbt-back').click();window.fetch=window.__mcTrackerOriginalFetch;delete window.__mcTrackerOriginalFetch;localStorage.removeItem('mc:personal:build-tracker-url:v1')});
       await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.mc-bs-quick-actions')&&!document.documentElement.classList.contains('cbt-lock');}),'Home restored after tracker');
       console.log('PASS: Personal native Build Tracker route, synthetic data, mobile width, history and back navigation');
