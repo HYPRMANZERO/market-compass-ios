@@ -290,7 +290,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
       </div>
       <PagedRows items={safe} pageSize={10} label="saved documents" render={document=><details key={document.id} open={openedDocuments.has(document.id)} onToggle={event=>{const open=event.currentTarget.open;setOpenedDocuments(old=>{if(old.has(document.id)===open)return old;const next=new Set(old);if(open)next.add(document.id);else next.delete(document.id);return next;});}} className="rounded-xl border border-border bg-background p-3">
         <summary className="min-h-10 cursor-pointer text-[12px] font-semibold">
-          {maskDocumentPII(document.label)} · {document.lines.length} lines
+          {maskDocumentPII(document.label)} · {document.lines.length} lines{document.ocrUsed?' · OCR review required':''}
         </summary>
         {openedDocuments.has(document.id)&&<>
         {document.format==='pdf'&&document.accountProfile?.category==='bank-statement'&&
