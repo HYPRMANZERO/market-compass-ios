@@ -37,6 +37,8 @@ export type LocalFinanceDocument={
   truncated:boolean;
   documentKind?:FinanceDocumentKind;
   accountProfile?:AccountProfile;
+  /** Local OCR-derived content requires individual source verification. */
+  ocrUsed?:true;
 };
 export const MAX_FINANCE_FILES=100;
 export const MAX_FINANCE_FILE_BYTES=16_000_000;
@@ -204,6 +206,7 @@ export function validateLocalFinanceDocument(input:unknown):LocalFinanceDocument
     input.source!=='owner-selected-iphone-file'||input.bankVerified!==false||
     input.complete!==false||input.truncated!==true&&input.truncated!==false||
     !['csv','txt','json','pdf'].includes(String(input.format))||
+    (input.ocrUsed!==undefined&&(input.ocrUsed!==true||input.format!=='pdf'))||
     !Array.isArray(input.lines)||input.lines.length<1||input.lines.length>MAX_FINANCE_LINES)return null;
   // Existing encrypted excerpts may predate the masked-label importer.
   // Normalize at the validation/persistence boundary without changing dates or amounts.
@@ -242,6 +245,7 @@ export function validateLocalFinanceDocument(input:unknown):LocalFinanceDocument
     source:'owner-selected-iphone-file',bankVerified:false,complete:false,
     format:input.format as LocalFinanceDocument['format'],
     lines,truncated:input.truncated as boolean};
+  if(input.ocrUsed===true)validated.ocrUsed=true;
   if(input.documentKind!==undefined)validated.documentKind=input.documentKind as FinanceDocumentKind;
   if(input.accountProfile!==undefined){
     const profile=safeAccountProfile(input.accountProfile);
@@ -252,7 +256,7 @@ export function validateLocalFinanceDocument(input:unknown):LocalFinanceDocument
 }
 export function extractLocalFinanceDocument(
   fileName:string,text:string,ownerLabel:string,
-  {now=new Date(),id=crypto.randomUUID()}={}
+  {now=new Date(),id=crypto.randomUUID(),ocrUsed=false}={}
 ):LocalFinanceDocument{
   if(!labelOk(ownerLabel))throw Error('Enter a short label describing the file (2–70 characters).');
   const safeOwnerLabel=maskText(ownerLabel,70);
@@ -300,7 +304,7 @@ export function extractLocalFinanceDocument(
     source:'owner-selected-iphone-file' as const,format:extension,
     bankVerified:false as const,complete:false as const,
     lines:lines.slice(0,MAX_FINANCE_LINES),truncated:bankStatement?.truncated===true||lines.length>MAX_FINANCE_LINES,
-    documentKind,
+    documentKind,...(ocrUsed&&extension==='pdf'?{ocrUsed:true as const}:{}),
     accountProfile:{...makeAccountProfile(text,safeOwnerLabel,lines.slice(0,MAX_FINANCE_LINES)),...classified}
   };
   const validated=validateLocalFinanceDocument(document);
