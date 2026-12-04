@@ -77,6 +77,7 @@ import {
   LoaderCircle, Menu, Plus, ReceiptText, Search, Share, ShieldCheck, Trash2, TrendingUp, Upload, WalletCards, X,
 } from 'lucide-react';
 import { Link, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
+import {encodeWorkspaceMoney,decodeWorkspaceMoney} from '@/lib/exactLedgerStorage';
 import { encryptWorkspace, decryptWorkspace, readWorkspaceAuthority, writeVaultIfCurrent, restoreWorkspaceAuthority, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
 import {openWorkspaceSession,activateWorkspaceJournal,prepareAuthorityRecovery,type WorkspaceSession} from '@/lib/workspaceSession';
 import { backupDue, localDate, loadDailyBackupSettings, persistDailyBackupSettings, type DailyBackupSettings } from '@/lib/dailyBackup';
@@ -186,7 +187,7 @@ function useWorkspaceVault() {
     try{
       const state=await readWorkspaceAuthority();
       if(state.kind!=='legacy'||state.record)throw Error('An existing vault must be unlocked or imported, not overwritten.');
-      const record=await encryptWorkspace(readLegacyWorkspace(),entered);
+      const record=await encryptWorkspace(encodeWorkspaceMoney(readLegacyWorkspace() as unknown as Record<string,unknown>),entered);
       await writeVaultIfCurrent(null,record);install(await openWorkspaceSession(entered),entered);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
   };
@@ -318,6 +319,7 @@ function useWorkspaceVault() {
       const incoming:unknown=JSON.parse(await file.text());validateRecord(incoming);
       const restored=await decryptWorkspace<WorkspaceData>(incoming,entered);
       if(!restored||!Array.isArray(restored.drafts)||!Array.isArray(restored.accounts)||!Array.isArray(restored.queue))throw Error('Backup is not a Market Compass workspace.');
+      decodeWorkspaceMoney(restored as unknown as Record<string,unknown>);
       await restoreWorkspaceAuthority(expected,incoming);
       install(await openWorkspaceSession(entered),entered);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
