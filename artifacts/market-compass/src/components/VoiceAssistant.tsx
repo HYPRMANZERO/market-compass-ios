@@ -5,6 +5,7 @@ import AssistantMessageText from '@/components/AssistantMessageText';
 import {isPersonalOnlyAction,type CompassActionId} from '@/lib/compassActionMenu';
 import { ArrowRight, Plus, BrainCircuit, CircleHelp, LockKeyhole, Mic, MicOff, RefreshCw, Send, ShieldCheck, Speaker, VolumeX, WifiOff, X } from 'lucide-react';
 import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compassCommands';
+import {canAnswerInstantly} from '@/lib/instantCompassRouting';
 import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
@@ -838,6 +839,14 @@ export default function VoiceAssistant({
     // with Agent mode enabled: a model must never override these guards.
     const localSafetyRefusal = result.type === 'answer' &&
       result.reply.startsWith('I cannot transfer money');
+    // Agent mode stays enabled. Verified local intent matches avoid an
+    // unnecessary HYPRBOX round trip, without answering live/source requests.
+    const instant=connected&&!asksLiveWallet&&!asksPublicResearch&&canAnswerInstantly(cleanQuestion,result);
+    if(instant){
+      add('local',result.reply);
+      setStatus('Instant · entered or cached device data · no model request');
+      speak(result.reply);return;
+    }
     if (result.type === 'navigate' || localSafetyRefusal ||
       result.source === 'local-transaction-preview' ||
       result.source === 'local-finance-documents' ||
