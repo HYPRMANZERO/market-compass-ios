@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readAgentStream} from '../artifacts/market-compass/src/lib/agentStreamBrowser.mjs';
+const start={type:'start',version:1,readOnly:true,preview:true};
+const delta={type:'delta',provisional:true,text:'Draft'};
+const result={ok:true,readOnly:true,approvalExecutionEnabled:false,workspaceWritten:false,paymentsInitiated:false,tradesExecuted:false,answerSource:'private-desktop-model',answer:'Final R100',trace:[],steps:0,maxSteps:4};
+const final={type:'final',result};
+const response=(...frames)=>new Response(frames.map(f=>JSON.stringify(f)+'\n').join(''),{headers:{'content-type':'application/x-ndjson'}});
+test('provisional preview cleared; only final returned',async()=>{const seen=[];assert.deepEqual(await readAgentStream(response(start,delta,final),{allowPreview:true,onPreview:v=>seen.push(v)}),result);assert.deepEqual(seen,['Draft','']);});
+test('default suppresses unapproved preview',async()=>{await assert.rejects(readAgentStream(response(start,delta,final)),/Invalid preview/);});
+test('source-backed no-preview result accepted',async()=>{assert.deepEqual(await readAgentStream(response({...start,preview:false},final)),result);});
+test('truncated stream clears draft',async()=>{const seen=[];await assert.rejects(readAgentStream(response(start,delta),{allowPreview:true,onPreview:v=>seen.push(v)}),/Incomplete/);assert.deepEqual(seen,['Draft','']);});
+test('rejects write or trade flags',async()=>{for(const key of ['workspaceWritten','tradesExecuted','paymentsInitiated','approvalExecutionEnabled'])await assert.rejects(readAgentStream(response(start,{type:'final',result:{...result,[key]:true}})),/Invalid final/);});
+test('rejects additional frames after final',async()=>{await assert.rejects(readAgentStream(response(start,final,delta),{allowPreview:true}),/Invalid stream sequence/);});
+test('handles split UTF-8 and JSON frames',async()=>{const data=new TextEncoder().encode(JSON.stringify(start)+'\n'+JSON.stringify({...final,result:{...result,answer:'€ café'}})+'\n');const body=new ReadableStream({start(c){for(const byte of data)c.enqueue(Uint8Array.of(byte));c.close();}});const v=await readAgentStream(new Response(body,{headers:{'content-type':'application/x-ndjson'}}));assert.equal(v.answer,'€ café');});

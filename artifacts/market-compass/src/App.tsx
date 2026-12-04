@@ -544,8 +544,8 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
     const el = document.getElementById('mc-backup-controls') as HTMLDetailsElement | null;
     if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   };
-  return <div className="min-h-[100dvh] bg-background text-foreground lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
-    <aside className="hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-[100dvh] lg:flex-col" aria-label="Desktop navigation">
+  return <div className={'min-h-[100dvh] bg-background text-foreground '+(path==='/assistant'?'mc-fullscreen-chat-shell':'lg:grid lg:grid-cols-[248px_minmax(0,1fr)]')}>
+    <aside className={'hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:h-[100dvh] lg:flex-col '+(path==='/assistant'?'':'lg:flex')} aria-label="Desktop navigation">
       <div className="flex h-full w-full flex-col border-r border-sidebar-border px-5 py-6">
         <Link href="/" className="flex items-center gap-3">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground"><Compass size={21} strokeWidth={1.8}/></span>
@@ -594,7 +594,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
       </IonHeader>
       )}
       {path==='/assistant'&&<div aria-hidden="true" className="fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top,0px)] bg-[#0b1620] lg:hidden"/>}
-      <header className="sticky top-0 z-20 hidden h-[65px] items-center justify-between border-b border-border/80 bg-background/95 px-10 backdrop-blur lg:flex">
+      <header className={'sticky top-0 z-20 hidden h-[65px] items-center justify-between border-b border-border/80 bg-background/95 px-10 backdrop-blur '+(path==='/assistant'?'':'lg:flex')}>
         <div className="text-[11px] uppercase tracking-[.16em] text-muted-foreground">{isFinanceEdition()?'Financial advisor & markets':'Personal AI + finances'}</div>
         <div className="flex items-center gap-4">
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-[hsl(158,31%,42%)]' : 'bg-amber-500'}`}/>{online ? 'Connected' : 'Offline'} · Local vault</div>
@@ -623,7 +623,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
             </div>
           </section>
         </div>,document.body)}
-      <div className={'mc-mobile-content min-w-0 '+(path==='/assistant'?'mc-assistant-page w-full px-0 pt-0 lg:mx-auto lg:max-w-[1440px] lg:px-11 lg:pt-4':'mx-auto max-w-[1440px] px-4 pt-4 sm:px-7 lg:px-11 lg:pb-16 lg:pt-9')}>{children}</div>
+      <div className={'mc-mobile-content min-w-0 '+(path==='/assistant'?'mc-assistant-page w-full px-0 pt-0':'mx-auto max-w-[1440px] px-4 pt-4 sm:px-7 lg:px-11 lg:pb-16 lg:pt-9')}>{children}</div>
     </main>
     <IonFooter className="mc-ionic-footer lg:hidden">
       <nav aria-label="Mobile app tabs" className="mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 lg:hidden">
