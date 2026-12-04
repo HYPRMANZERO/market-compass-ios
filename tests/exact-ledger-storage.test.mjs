@@ -35,3 +35,14 @@ test('encrypted serialization and wrong-password rejection',async()=>{
  assert.deepEqual(decodeWorkspaceMoney(await decryptWorkspace(record,'synthetic-test-password')),fixture);
  await assert.rejects(decryptWorkspace(record,'incorrect-password'));
 });
+
+test('live rows and offline batch snapshots share exact persisted representation',()=>{
+ const entry=fixture.expenseEntries[0];
+ const source={...fixture,financeOutbox:{version:1,needsReconciliation:false,changes:[{id:'batch',ledger:[{id:entry.id,before:null,after:{...entry}}],accounts:[]}]}};
+ const encoded=encodeWorkspaceMoney(source);
+ assert.equal(JSON.stringify(encoded.expenseEntries[0]),JSON.stringify(encoded.financeOutbox.changes[0].ledger[0].after));
+ assert.deepEqual(decodeWorkspaceMoney(encoded),source);
+ assert.deepEqual(encodeWorkspaceMoney(encoded),encoded);
+ const altered={...encoded,financeOutbox:{...encoded.financeOutbox,changes:[{id:'batch',ledger:[{id:entry.id,before:null,after:{...encoded.expenseEntries[0],amountMinor:11}}],accounts:[]}]}};
+ assert.throws(()=>decodeWorkspaceMoney(altered),/mismatch/);
+});

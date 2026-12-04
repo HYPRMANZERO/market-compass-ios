@@ -45,10 +45,22 @@ function encodeRow(value:unknown):Row{
  const b=v.remainingBalance;
  return {...v,moneyVersion:1,currencyScale:currencyScale(c),amountMinor,...(b===null||b===undefined?{}:{remainingBalanceMinor:minorUnits(b,c)})};
 }
+function transformOutbox(value:unknown,fn:(v:unknown)=>Row):unknown{
+ // Preserve malformed/future versions for the existing reconciliation UI.
+ // A valid v1 ledger change must use the identical record encoding as the
+ // live ledger. Account snapshots use their original decimal-string schema.
+ if(!value||typeof value!=='object'||Array.isArray(value))return value;
+ const v=value as Row;
+ if(v.version!==1||typeof v.needsReconciliation!=='boolean'||!Array.isArray(v.changes))return value;
+ if(v.changes.some(b=>!b||typeof b!=='object'||!Array.isArray(b.ledger)||b.ledger.some((c:unknown)=>!c||typeof c!=='object'||!Object.hasOwn(c,'before')||!Object.hasOwn(c,'after'))))return value;
+ return {...v,changes:v.changes.map(b=>({...b,ledger:b.ledger.map((c:Row)=>({...c,before:c.before===null?null:fn(c.before),after:c.after===null?null:fn(c.after)}))}))};
+}
 function transform(workspace:Record<string,unknown>,fn:(v:unknown)=>Row):Record<string,unknown>{
  if(!Object.hasOwn(workspace,'expenseEntries'))return workspace;
  if(!Array.isArray(workspace.expenseEntries))throw Error('Invalid expense ledger; retain the original encrypted backup.');
- return {...workspace,expenseEntries:workspace.expenseEntries.map(fn)};
+ const next={...workspace,expenseEntries:workspace.expenseEntries.map(fn)};
+ if(Object.hasOwn(workspace,'financeOutbox'))return {...next,financeOutbox:transformOutbox(workspace.financeOutbox,fn)};
+ return next;
 }
 export const encodeWorkspaceMoney=(workspace:Record<string,unknown>)=>transform(workspace,encodeRow);
 export const decodeWorkspaceMoney=(workspace:Record<string,unknown>)=>transform(workspace,decodeRow);
