@@ -6,6 +6,7 @@ import {isPersonalOnlyAction,type CompassActionId} from '@/lib/compassActionMenu
 import { ArrowRight, Plus, BrainCircuit, CircleHelp, LockKeyhole, Mic, MicOff, RefreshCw, Send, ShieldCheck, Speaker, VolumeX, WifiOff, X } from 'lucide-react';
 import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compassCommands';
 import {canAnswerInstantly} from '@/lib/instantCompassRouting';
+import {readAgentStream} from '@/lib/agentStreamBrowser.mjs';
 import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
@@ -187,6 +188,8 @@ export default function VoiceAssistant({
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [connectionMessage, setConnectionMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [provisional,setProvisional]=useState('');
+  const activeGeneration=useRef<{id:number;controller:AbortController}|null>(null);
   const agentMode = true; // Private model is always invoked through bounded read-only agent.
   const [lastAgent, setLastAgent] = useState<AgentRunResult | null>(null);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
@@ -228,6 +231,8 @@ export default function VoiceAssistant({
     if(log && !(cashflowReview && messages.length===1))log.scrollTo({top:log.scrollHeight,behavior:'smooth'});
   }, [messages,cashflowReview]);
 
+  useEffect(()=>{const log=chatLog.current;if(provisional&&log)log.scrollTop=log.scrollHeight;},[provisional]);
+
   useEffect(() => {
     if (!speakingSupported) return;
     const synth=window.speechSynthesis;
@@ -247,6 +252,8 @@ export default function VoiceAssistant({
   useEffect(() => () => {
     probeSerial.current++;
     messageSerial.current++;
+    activeGeneration.current?.controller.abort();
+    activeGeneration.current=null;
     try { microphone.current?.abort(); } catch { /* Recognition already stopped. */ }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
@@ -676,12 +683,24 @@ export default function VoiceAssistant({
     setStatus('Saved desktop connection forgotten. Existing encrypted backups may still contain earlier settings.');
   }
 
+  function stopGeneration(){
+    const active=activeGeneration.current;
+    if(!active)return;
+    messageSerial.current++;
+    activeGeneration.current=null;
+    active.controller.abort();
+    setProvisional('');setBusy(false);
+    setStatus('Response stopped. No action executed. Queued questions remain saved.');
+  }
+
   async function askDesktop(prompt: string, id: number, queuedId?:string) {
     const useTailnet=tailnetConnected && personalTailnetSession!==null;
     const url = useTailnet ? personalTailnetSession.origin : privateTailnetOrigin(settings.url);
     const bearer = useTailnet ? personalTailnetSession.token : settings.token;
-    if (!url || !bearer || !connected) return;
+    if (!url || !bearer || !connected) {if(messageSerial.current===id)setBusy(false);return;}
+    if(activeGeneration.current)return;
     const controller = new AbortController();
+    activeGeneration.current={id,controller};setProvisional('');
     const timer = window.setTimeout(() => controller.abort(), 130000); // Local Qwen 4B CPU inference may need up to ~2 minutes.
     try {
       const validAccount = (a: CompassCommandContext['accounts'][number]) =>
@@ -712,13 +731,23 @@ export default function VoiceAssistant({
         documentFacts,
       } : undefined;
       const useAgent = agentMode; // The local model always handles online queries via read-only agent.
-      const response = await fetch(url + (useTailnet ? '/api/personal/agent/run' : '/api/agent/run'), {
+      // Disabled by default. Direct Personal tailnet uses its existing authenticated route
+      // until that gateway also advertises a verified streaming endpoint.
+      const streamEnabled=import.meta.env.VITE_MC_AGENT_STREAM_ENABLED==='1'&&!useTailnet;
+      const route=useTailnet?'/api/personal/agent/run':streamEnabled?'/api/agent/stream':'/api/agent/run';
+      const response = await fetch(url + route, {
         method: 'POST', mode: 'cors', credentials: privateTailnetOrigin(settings.url) === window.location.origin ? 'same-origin' : 'omit', cache: 'no-store',
         signal: controller.signal,
         headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: prompt, financialContext: summary }),
       });
-      const payload: unknown = await response.json();
+      const allowPreview=!financeEdition&&/^(?:what is a palindrome|what is photosynthesis|explain recursion)\??$/i.test(prompt.trim());
+      const payload: unknown = streamEnabled&&response.ok
+        ?await readAgentStream(response,{signal:controller.signal,allowPreview,onPreview:text=>{
+          if(messageSerial.current===id&&!controller.signal.aborted)setProvisional(text);
+        }})
+        :await response.json();
+      if (messageSerial.current !== id || controller.signal.aborted) return;
       if(response.status===403 && financeEdition && payload && typeof payload==='object' &&
          'error' in payload && payload.error==='Compass Financial Advisor handles finance only. Open Compass Personal for general assistance.'){
         add('local',payload.error);setStatus('Finance-only scope enforced by Compass Core.');return;
@@ -771,12 +800,16 @@ export default function VoiceAssistant({
       if(useTailnet){setPersonalTailnetSession(null);setTailnetRetryNonce(n=>n+1);}
       else{setConnection('offline');setConnectionMessage(`Desktop unavailable: ${explainError(error)}. Reconnection will be retried automatically.`);}
       add('local', 'The desktop AI is temporarily unavailable. Offline questions about your saved debt plan and markets still work.');
-    } finally { window.clearTimeout(timer); if (messageSerial.current === id) setBusy(false); }
+    } finally {
+      window.clearTimeout(timer);
+      if(activeGeneration.current?.id===id)activeGeneration.current=null;
+      if(messageSerial.current===id){setProvisional('');setBusy(false);}
+    }
   }
 
   function submit(raw: string) {
     const question = raw.trim();
-    if (!question || question.length > 500 || busy) return;
+    if (!question || question.length > 500 || busy || activeGeneration.current) return;
     const intake=parseTransactionEntry(stripCompassWakeWord(question));
     if(intake&&recordingReview&&!window.confirm('Replace the current transaction review? Existing ledger entries will not be removed.'))return;
     const id = ++messageSerial.current;
@@ -880,7 +913,7 @@ export default function VoiceAssistant({
   sendRef.current = submit;
 
   function sendPendingQuestion(item:QueuedReadOnlyQuestion){
-    if(busy||!connected||!eligibleToSendQueuedQuestion(item)){
+    if(busy||activeGeneration.current||!connected||!eligibleToSendQueuedQuestion(item)){
       setStatus('A queued question can be sent only while the private HYPRBOX connection is live and the question is under seven days old.');
       return;
     }
@@ -1065,7 +1098,10 @@ export default function VoiceAssistant({
         {recordingReview&&<TransactionEntryReview key={recordingReview.id} intake={recordingReview.intake}
           currency={recordingCurrency} region={recordingRegion} existing={recordingEntries} accounts={recordingAccounts} onCommit={onRecordEntries}
           onCancel={()=>setRecordingReview(null)}/>}
-        {busy && <div className="rounded-[16px] bg-muted/75 px-4 py-3 text-[12px]">{agentMode ? 'Checking approved read-only agent tools…' : 'Waiting for Compass…'}</div>}
+        {busy && <div className="rounded-[16px] bg-muted/75 px-4 py-3 text-[12px]">
+          {provisional?<><span className="block text-[10px] font-semibold text-muted-foreground">Compass · provisional, not verified</span><p aria-live="off" className="whitespace-pre-wrap break-words">{provisional}</p></>:<p>{agentMode ? 'Checking approved read-only agent tools…' : 'Waiting for Compass…'}</p>}
+          <button type="button" onClick={stopGeneration} className="mt-2 min-h-10 rounded-lg border border-border px-3 font-semibold" aria-label="Stop Compass response">Stop response</button>
+        </div>
         <div aria-hidden="true"/>
       </div>
     {optionsOpen&&(
@@ -1093,7 +1129,7 @@ export default function VoiceAssistant({
                 {settings.speakReplies?<Speaker size={17}/>:<VolumeX size={17}/>} {settings.speakReplies?'Voice on':'Voice off'}
               </button>
               <button type="button" className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border px-2 text-[12px] font-semibold"
-                onClick={()=>{setMessages([]);setRecordingReview(null);setLastAgent(null);setStatus('Conversation cleared from page memory.');setOptionsOpen(false);}}>
+                onClick={()=>{stopGeneration();setMessages([]);setRecordingReview(null);setLastAgent(null);setStatus('Conversation cleared from page memory.');setOptionsOpen(false);}}>
                 <X size={16}/> Clear chat
               </button>
             </div>
