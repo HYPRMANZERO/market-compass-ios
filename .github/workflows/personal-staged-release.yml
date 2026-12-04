@@ -1,5 +1,7 @@
 name: Personal staged release validation
 on:
+  push:
+    branches: ['release/dual-merged-validation-20261204']
   pull_request:
     branches: [main]
     paths:
