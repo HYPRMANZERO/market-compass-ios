@@ -11,7 +11,7 @@ const GUIDANCE:Record<ImportRecoveryCode,ImportRecoveryAdvice>={
   password:{label:'Password required or incorrect',nextStep:
     'Open the original document in Files, confirm its password, and retry the selected PDF using the one-time local password field. The password is not saved.'},
   scanned:{label:'PDF has no selectable text',nextStep:
-    'Export a text-based PDF or CSV from your bank. Image-only scans can use the local HYPRBOX OCR review exporter; import its encrypted JSON review with the transfer password. Do not upload statements to an online converter.'},
+    'Export a text-based PDF or CSV from your bank. Image-only scans can use the offline OCR review exporter on HYPRBOX; import its encrypted JSON review with the transfer password. Do not upload statements to an online converter.'},
   size:{label:'On-device size or extraction limit',nextStep:
     'For Safari memory safety, export a smaller date range or use a trusted desktop parser. Keep the original file. No unsupported partial import was saved.'},
   format:{label:'Unsupported file type',nextStep:

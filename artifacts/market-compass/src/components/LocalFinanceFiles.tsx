@@ -151,7 +151,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         are processed across all pages with visible progress; a 64 MB on-device
         memory ceiling remains to prevent Safari crashes. Source evidence is
         bounded for encrypted storage and any truncation is disclosed.
-        Scanned PDFs can be processed with the local HYPRBOX OCR review exporter, then imported here as its encrypted JSON review package. Enter its one-time transfer password below. OCR can misread values; compare every row with the original. Photographs, Word and Excel need a separate local extractor.
+        Scanned PDFs can be processed with the offline OCR review exporter on HYPRBOX, then imported here as its encrypted JSON review package. Enter its one-time transfer password below. OCR can misread values; compare every row with the original. Photographs, Word and Excel need a separate local extractor.
         Originals remain on the device. Do not use online converters for
         private financial documents.
       </p>
@@ -164,7 +164,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         className="mt-1 min-h-12 w-full rounded-xl border border-input bg-background px-3 text-[16px]"/>
     </label>
     <details className="mt-3 rounded-xl border border-border bg-background px-3 py-2">
-      <summary className="min-h-11 cursor-pointer text-[12px] font-semibold">Password-protected PDF or encrypted OCR review? Open one-time password</summary>
+      <summary className="min-h-11 cursor-pointer text-[12px] font-semibold">Password-protected PDF? Open one-time password (also for encrypted OCR reviews)</summary>
       <label className="mt-2 block text-[12px] font-semibold">
         Temporary PDF or OCR transfer password (only if required)
         <input ref={passwordInput} type="password" autoComplete="off" spellCheck={false}
