@@ -799,6 +799,11 @@ async function main(){
     assert.equal(scrollBoundary.chatTouchAction,'pan-y','message gestures remain vertical');
     assert.ok(Math.abs(scrollBoundary.scrollBefore-scrollBoundary.scrollAfter)<=1,
       'dragging outside chat must not scroll the outer document: '+JSON.stringify(scrollBoundary));
+    // Intermediate dismissal frame: the keyboard has mostly disappeared,
+    // but an accessory-bar-sized 49px strip has not yet recovered.
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:795,deviceScaleFactor:3,mobile:true});
+    await tab.invoke(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),true,'accessory strip is not complete recovery');
     await tab.command('Emulation.setDeviceMetricsOverride',{
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
@@ -855,7 +860,27 @@ async function main(){
       const visual=window.visualViewport;
       return Math.abs(nav.top-page.bottom)<=5&&Math.abs(nav.bottom-((visual?.height??innerHeight)+(visual?.offsetTop??0)))<=5&&Math.abs(scrollY)<=1;
     }),'second keyboard recovery restores actual bottom anchor and document scroll');
-    console.log('PASS: both keyboard dismissal sequences restore composer and dock geometry');
+    // Third cycle: WebKit may restore the layout viewport but keep reporting
+    // an accessory-only visualViewport deficit. Model that discrepancy and
+    // require recovery to the PRE-keyboard dock rather than to the stale strip.
+    await tab.invoke(()=>document.querySelector('textarea.mc-composer-input').focus());
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-input-focused')),'third keyboard focus');
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:520,deviceScaleFactor:3,mobile:true});
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),'third keyboard contraction');
+    await tab.invoke(()=>{Object.defineProperty(window.visualViewport,'height',{configurable:true,get:()=>Math.min(innerHeight,795)});});
+    try{
+      await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
+      await tab.invoke(()=>window.visualViewport.dispatchEvent(new Event('resize')));
+      await waitFor(()=>tab.invoke(()=>{
+        const nav=document.querySelector('.mc-mobile-tabbar');const page=document.querySelector('.mc-assistant-page');
+        if(!nav||!page||getComputedStyle(nav).display==='none')return false;
+        const rect=nav.getBoundingClientRect();
+        return Math.abs(rect.bottom-innerHeight)<=5&&Math.abs(rect.top-page.getBoundingClientRect().bottom)<=5;
+      }),'stale accessory-only viewport restores pre-keyboard dock',6000);
+    }finally{
+      await tab.invoke(()=>{delete window.visualViewport.height;window.visualViewport.dispatchEvent(new Event('resize'));document.querySelector('textarea.mc-composer-input')?.blur();});
+    }
+    console.log('PASS: both keyboard dismissal sequences restore composer and dock geometry; stale accessory strip recovered');
 
     // Bank consent lives in the inline + drawer, not the initial chat viewport.
     await tab.invoke(function(){
