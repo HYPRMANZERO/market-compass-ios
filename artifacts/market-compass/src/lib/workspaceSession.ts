@@ -6,6 +6,7 @@ import {activateJournalAuthority,assertJournalAuthority,decryptWorkspace,encrypt
 import {openIndexedCompactJournalBackend} from './compactVaultIndexedBackend.ts';
 import {openJournalWorkspace,rehearseLegacyMigration} from './compactVaultMigration.ts';
 import {browserDeviceHints} from './compactVaultResources.ts';
+import {encodeWorkspaceMoney,decodeWorkspaceMoney} from './exactLedgerStorage.ts';
 type Backend=Awaited<ReturnType<typeof openIndexedCompactJournalBackend>>;
 type Journal=Awaited<ReturnType<typeof openJournalWorkspace>>;
 export type WorkspaceSession={
@@ -21,14 +22,14 @@ function workspace(value:unknown):Record<string,unknown>{
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Vault contains an invalid workspace.');
  const v=value as Record<string,unknown>;
  if(!Array.isArray(v.accounts)||!Array.isArray(v.drafts)||!Array.isArray(v.queue))throw Error('Vault contains an invalid workspace.');
- return v;
+ return decodeWorkspaceMoney(v);
 }
 function legacySession(record:EncryptedRecord,initial:Record<string,unknown>,password:string):WorkspaceSession{
  let current=record,closed=false,busy=false,pass=password;
  const check=()=>{if(closed)throw Error('Workspace session closed.');};
  async function save(value:unknown){
   check();if(busy)throw Error('Workspace operation busy.');busy=true;
-  try{const next=await encryptWorkspace(workspace(value),pass);check();await writeVaultIfCurrent(current,next);current=next;return {savedAt:next.updatedAt,record:next};}
+  try{const next=await encryptWorkspace(encodeWorkspaceMoney(workspace(value)),pass);check();await writeVaultIfCurrent(current,next);current=next;return {savedAt:next.updatedAt,record:next};}
   finally{busy=false;}
  }
  async function prepareBackup(){
@@ -49,7 +50,7 @@ function journalSession(pointer:JournalAuthority,backend:Backend,journal:Journal
   check();if(busy)throw Error('Workspace operation busy.');busy=true;
   try{
    await assertJournalAuthority(pointer);check();
-   await journal.save(workspace(value));
+   await journal.save(encodeWorkspaceMoney(workspace(value)));
    // A legacy client could race a cross-database commit; preserve the journal
    // and the conflicting legacy record, never silently pick one.
    await assertJournalAuthority(pointer);check();
