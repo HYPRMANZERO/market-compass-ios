@@ -61,8 +61,8 @@ export async function importFinanceBatch(files:readonly File[],options:BatchRead
    if(ids.has(id)){result.duplicateCount++;continue;}
    const safeLabel=options.label.trim()||'Financial document '+(i+1);
    options.progress?.({file:i+1,total:files.length,page:0,pages:0,stage:'classifying'});
-   const draft=extractLocalFinanceDocument(ocr!==null?'desktop-ocr-review.pdf':file.name,text,safeLabel,{id});
-   if(ocr!==null)draft.extraction='desktop-ocr-review';
+   const reviewLabel=ocr!==null?('OCR review: '+safeLabel).slice(0,70):safeLabel;
+   const draft=extractLocalFinanceDocument(ocr!==null?'desktop-ocr-review.pdf':file.name,text,reviewLabel,{id});
    if(!draft.lines.length)throw Error('No reviewed financial facts.');
    ids.add(id);
    result.drafts.push(draft);

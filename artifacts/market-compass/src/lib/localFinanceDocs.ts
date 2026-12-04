@@ -33,7 +33,6 @@ export type LocalFinanceDocument={
   source:'owner-selected-iphone-file';
   bankVerified:false;
   complete:false;
-  extraction?:'desktop-ocr-review';
   lines:LocalFinanceLine[];
   truncated:boolean;
   documentKind?:FinanceDocumentKind;
@@ -243,7 +242,6 @@ export function validateLocalFinanceDocument(input:unknown):LocalFinanceDocument
     source:'owner-selected-iphone-file',bankVerified:false,complete:false,
     format:input.format as LocalFinanceDocument['format'],
     lines,truncated:input.truncated as boolean};
-  if(input.extraction!==undefined){if(input.extraction!=='desktop-ocr-review'||input.format!=='pdf')return null;validated.extraction='desktop-ocr-review';}
   if(input.documentKind!==undefined)validated.documentKind=input.documentKind as FinanceDocumentKind;
   if(input.accountProfile!==undefined){
     const profile=safeAccountProfile(input.accountProfile);

@@ -202,7 +202,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
     </p>
     {preview && <section className="mt-3 space-y-3 rounded-xl border border-border bg-muted/40 p-3">
       <p className="text-[11px] font-semibold">Review {reviewIndex+1} of {batchCount} · {remaining.length} remaining</p>
-      {preview.extraction==='desktop-ocr-review'&&<p role="status" className="rounded-xl border border-border p-3 text-[12px]">Local OCR review: compare every amount and date against the original scan. This is not bank-verified evidence.</p>}
+      {preview.label.startsWith('OCR review: ')&&<p role="status" className="rounded-xl border border-border p-3 text-[12px]">Local OCR review: compare every amount and date against the original scan. This is not bank-verified evidence.</p>}
       <p className="text-[12px] font-semibold">
         Review {preview.lines.length} extracted lines · {maskDocumentPII(preview.label)}
       </p>
