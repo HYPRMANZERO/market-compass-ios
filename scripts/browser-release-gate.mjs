@@ -1258,7 +1258,7 @@ async function main(){
     // Both editions must activate the new authority through the real UI, save
     // a new reviewed ledger batch, export a compatible backup, lock and reopen.
     // The entire flow remains on the independent synthetic test origin.
-    await click(tab,'Close review');
+    // A rejected duplicate does not create a review panel; navigate directly.
     await tab.invoke(function(){
       const home=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')].find(a=>a.textContent.includes('Home'));
       if(!home)throw Error('Home tab missing');home.click();
