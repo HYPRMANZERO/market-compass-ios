@@ -7,9 +7,9 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
-    runs-on: windows-latest
-    timeout-minutes: 45
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +28,27 @@ jobs:
           version: '10'
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @workspace/market-compass run native:build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compass-native-web-${{ matrix.edition }}
+          path: artifacts/market-compass/dist/native
+          if-no-files-found: error
+  desktop:
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [personal, finance]
+    env:
+      VITE_MC_EDITION: ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: compass-native-web-${{ matrix.edition }}
+          path: artifacts/market-compass/dist/native
       - name: Prepare native brand and icon
         shell: powershell
         run: |
@@ -44,7 +65,7 @@ jobs:
           $bitmap = New-Object Drawing.Bitmap 64,64
           $g = [Drawing.Graphics]::FromImage($bitmap)
           $g.Clear([Drawing.Color]::FromArgb(15,23,42))
-          $pen = New-Object Drawing.Pen ([Drawing.Color]::White),4
+          $pen = [Drawing.Pen]::new([Drawing.Color]::White,[single]4)
           $g.DrawEllipse($pen,9,9,46,46)
           $g.DrawLine($pen,32,13,32,51)
           $g.DrawLine($pen,13,32,51,32)
