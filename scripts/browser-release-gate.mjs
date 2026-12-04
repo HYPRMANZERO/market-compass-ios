@@ -616,6 +616,36 @@ async function main(){
       home.click();
     });
     await expectText(tab,'YOUR FINANCIAL SPACE','desktop Home reopened');
+    // Full-viewport AI is route-specific and uses the same bottom dock on desktop.
+    await tab.invoke(function(){
+      const link=document.querySelector('[data-testid="link-nav-local-assistant"]')||
+        [...document.querySelectorAll('aside a')].find(x=>x.getAttribute('href')?.endsWith('/assistant'));
+      if(!link)throw Error('Desktop AI navigation missing');
+      link.click();
+    });
+    await expectText(tab,'Conversation','desktop full-screen AI');
+    const desktopChat=await waitFor(async()=>tab.invoke(function(){
+      const shell=document.querySelector('.mc-fullscreen-chat-shell');
+      const page=document.querySelector('.mc-assistant-page');
+      const composer=document.querySelector('.mc-chat-composer-wrap');
+      const dock=document.querySelector('.mc-mobile-tabbar');
+      const log=document.querySelector('.mc-chat-log');
+      if(!shell||!page||!composer||!dock||!log)return null;
+      const p=page.getBoundingClientRect(),c=composer.getBoundingClientRect(),d=dock.getBoundingClientRect();
+      const aside=document.querySelector('[aria-label="Desktop navigation"]');
+      return {width:p.width,height:p.height,viewportWidth:innerWidth,viewportHeight:innerHeight,
+        dockTop:d.top,dockBottom:d.bottom,dockHeight:d.height,composerBottom:c.bottom,
+        sideVisible:!!aside?.getBoundingClientRect().width,chatScroll:getComputedStyle(log).overflowY,
+        rootHeight:document.documentElement.scrollHeight};
+    }),'desktop chat layout geometry');
+    assert.ok(desktopChat.width>=desktopChat.viewportWidth-2&&!desktopChat.sideVisible,'AI occupies full desktop width: '+JSON.stringify(desktopChat));
+    assert.ok(desktopChat.dockHeight>=54&&Math.abs(desktopChat.dockBottom-desktopChat.viewportHeight)<=3,'desktop dock at viewport bottom: '+JSON.stringify(desktopChat));
+    assert.ok(Math.abs(desktopChat.composerBottom-desktopChat.dockTop)<=3&&desktopChat.chatScroll==='auto','composer directly above dock; chat scrolls: '+JSON.stringify(desktopChat));
+    assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
+    await tab.invoke(function(){document.querySelector('[data-testid="mobile-nav-home"]')?.click();});
+    await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');
+    console.log('PASS: desktop AI full viewport, bottom dock, composer and independent chat scrolling');
+
     await tab.command('Emulation.setDeviceMetricsOverride',{
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
