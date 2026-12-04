@@ -163,3 +163,10 @@ test('accessory-strip intermediate geometry is not accepted as keyboard dismissa
   assert.equal(chatKeyboardPhase(focused,open,844,844),false);
  }
 });
+
+test('settled accessory-only residual recovers tabs, but a real keyboard cannot time out',()=>{
+ assert.equal(chatKeyboardPhase(true,true,844,795,true),false);
+ assert.equal(chatKeyboardPhase(false,true,844,780,true),false);
+ assert.equal(chatKeyboardPhase(true,true,844,520,true),true);
+ assert.equal(chatKeyboardPhase(false,true,844,740,true),true);
+});

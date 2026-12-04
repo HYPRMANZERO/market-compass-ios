@@ -18,9 +18,10 @@ export function isChatKeyboardVisible(
 /** The native iOS accessory strip can remain during the final keyboard
  * dismissal frames. Do not restore the resting dock at the old 100px
  * threshold: a 44-64px residual strip is not a recovered viewport. */
-export function chatKeyboardPhase(focused:boolean,wasOpen:boolean,baseline:number,height:number):boolean {
+export function chatKeyboardPhase(focused:boolean,wasOpen:boolean,baseline:number,height:number,residualSettled=false):boolean {
   if(!Number.isFinite(baseline)||!Number.isFinite(height)||height<=0)return false;
-  return wasOpen?baseline-height>12:isChatKeyboardVisible(focused,baseline,height);
+  const deficit=baseline-height;
+  return wasOpen?deficit>12&&!(residualSettled&&deficit<=80):isChatKeyboardVisible(focused,baseline,height);
 }
 
 export function shouldBlockChatTouchScroll(
@@ -86,6 +87,10 @@ export function installAssistantKeyboardViewport():()=>void {
   let restoreTimer=0;
   let wasKeyboardOpen=false;
   let recoveringUntil=0;
+  let residualSince:number|null=null;
+  let residualTimer=0;
+  let restoreRestingBottom=false;
+  let baselineBottom=baseline+Math.max(0,visual?.offsetTop??0);
   const settleTimers=new Set<number>();
   const settle=()=>{
     // WebKit may dispatch the focus event before the keyboard has finished
@@ -108,13 +113,36 @@ export function installAssistantKeyboardViewport():()=>void {
     if(rotated&&!focused&&!wasKeyboardOpen){
       baseline=height;
       baselineWidth=width;
+      baselineBottom=height+top;
+      restoreRestingBottom=false;
       recoveringUntil=0;
     }else if(!focused&&!wasKeyboardOpen&&Date.now()>=recoveringUntil&&height>=baseline-12){
       // Never adopt the accessory bar's residual height as a new baseline.
       baseline=Math.max(baseline,height);
+      baselineBottom=height+top;
       baselineWidth=width;
     }
-    const keyboardOpen=chatKeyboardPhase(focused,wasKeyboardOpen,baseline,height);
+    const deficit=baseline-height;
+    // Distinguish normal animation from a stale accessory-only viewport.
+    // Only use the timeout when the layout viewport itself has recovered;
+    // never infer dismissal for a substantially open keyboard.
+    const residual=wasKeyboardOpen&&deficit>12&&deficit<=80&&window.innerHeight>=baseline-12;
+    if(residual){
+      if(residualSince===null){
+        residualSince=Date.now();
+        residualTimer=window.setTimeout(schedule,1000);
+      }
+    }else{
+      residualSince=null;window.clearTimeout(residualTimer);
+    }
+    const residualSettled=residualSince!==null&&Date.now()-residualSince>=1000;
+    const keyboardOpen=chatKeyboardPhase(focused,wasKeyboardOpen,baseline,height,residualSettled);
+    if(keyboardOpen)restoreRestingBottom=false;
+    if(wasKeyboardOpen&&!keyboardOpen)restoreRestingBottom=residualSettled;
+    if(deficit<=12)restoreRestingBottom=false;
+    const restingBottom=restoreRestingBottom&&deficit<=80&&deficit>12
+      ?Math.min(window.innerHeight,Math.max(top+height,baselineBottom))
+      :top+height;
     if(wasKeyboardOpen&&!keyboardOpen){
       recoveringUntil=Date.now()+800;
       root.style.removeProperty('--mc-chat-dock-top');
@@ -129,7 +157,7 @@ export function installAssistantKeyboardViewport():()=>void {
       // BELOW the visible screen in standalone iOS Safari.
       const nav=document.querySelector<HTMLElement>('.mc-mobile-tabbar');
       const geometry=assistantRestingViewportGeometry(
-        window.innerHeight,height,top,nav?.getBoundingClientRect().height??100
+        window.innerHeight,restingBottom-top,top,nav?.getBoundingClientRect().height??100
       );
       root.style.setProperty('--mc-chat-resting-visible-bottom',geometry.visibleBottom+'px');
       root.style.setProperty('--mc-chat-resting-bottom-inset',geometry.bottomInset+'px');
@@ -143,7 +171,7 @@ export function installAssistantKeyboardViewport():()=>void {
       root.style.removeProperty('--mc-chat-dock-bottom-adjust');
       const navRect=nav?.getBoundingClientRect();
       if(navRect&&navRect.height>0&&window.innerWidth<1024){
-        const delta=Math.round(navRect.bottom-(top+height));
+        const delta=Math.round(navRect.bottom-restingBottom);
         if(Math.abs(delta)>2&&Math.abs(delta)<=200)
           root.style.setProperty('--mc-chat-dock-bottom-adjust',delta+'px');
       }
@@ -228,6 +256,7 @@ export function installAssistantKeyboardViewport():()=>void {
   return ()=>{
     if(frame)window.cancelAnimationFrame(frame);
     window.clearTimeout(restoreTimer);
+    window.clearTimeout(residualTimer);
     for(const timer of settleTimers)window.clearTimeout(timer);
     settleTimers.clear();
     document.removeEventListener('touchstart',onTouchStart);
