@@ -625,8 +625,8 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
         </div>,document.body)}
       <div className={'mc-mobile-content min-w-0 '+(path==='/assistant'?'mc-assistant-page w-full px-0 pt-0':'mx-auto max-w-[1440px] px-4 pt-4 sm:px-7 lg:px-11 lg:pb-16 lg:pt-9')}>{children}</div>
     </main>
-    <IonFooter className={'mc-ionic-footer '+(path==='/assistant'?'':'lg:hidden')}>
-      <nav aria-label="Mobile app tabs" className={'mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 '+(path==='/assistant'?'':'lg:hidden')}>
+    <IonFooter className="mc-ionic-footer lg:hidden">
+      <nav aria-label="Mobile app tabs" className="mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 lg:hidden">
        <div className="fin-dock">
          {navItems.filter(item => ['/', '/markets', '/assistant'].includes(item.href)).map(({ href, label, icon: Icon }) => {
            const selected = href === path;

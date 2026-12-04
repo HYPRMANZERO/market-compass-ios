@@ -721,8 +721,8 @@ html.mc-menu-open,body.mc-menu-open{overflow-y:hidden !important;overscroll-beha
   .mc-fullscreen-chat-shell .mc-chat-panel {min-height:0;flex:1 1 0;border:0 !important;border-radius:0 !important;box-shadow:none !important;}
   .mc-fullscreen-chat-shell .mc-chat-log {min-height:0;overflow-y:auto;overscroll-behavior:contain;}
   .mc-fullscreen-chat-shell .mc-chat-composer-wrap {flex:0 0 auto;}
-  .mc-fullscreen-chat-shell .mc-ionic-footer {flex:0 0 auto;display:block;position:relative;}
-  .mc-fullscreen-chat-shell .mc-mobile-tabbar {position:relative !important;display:block;width:100%;inset:auto !important;}
+  .mc-fullscreen-chat-shell .mc-ionic-footer {flex:0 0 auto;display:block !important;position:relative;}
+  .mc-fullscreen-chat-shell .mc-mobile-tabbar {position:relative !important;display:block !important;width:100%;inset:auto !important;}
   .mc-fullscreen-chat-shell .mc-mobile-tabbar .fin-dock {max-width:680px;margin-inline:auto;}
   .mc-fullscreen-chat-shell .mc-chat-actions-drawer {max-height:min(45dvh,380px);}
 }

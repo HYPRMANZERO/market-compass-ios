@@ -1101,7 +1101,7 @@ export default function VoiceAssistant({
         {busy && <div className="rounded-[16px] bg-muted/75 px-4 py-3 text-[12px]">
           {provisional?<><span className="block text-[10px] font-semibold text-muted-foreground">Compass · provisional, not verified</span><p aria-live="off" className="whitespace-pre-wrap break-words">{provisional}</p></>:<p>{agentMode ? 'Checking approved read-only agent tools…' : 'Waiting for Compass…'}</p>}
           <button type="button" onClick={stopGeneration} className="mt-2 min-h-10 rounded-lg border border-border px-3 font-semibold" aria-label="Stop Compass response">Stop response</button>
-        </div>
+        </div>}
         <div aria-hidden="true"/>
       </div>
     {optionsOpen&&(
