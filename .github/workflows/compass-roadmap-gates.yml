@@ -1,0 +1,99 @@
+name: Compass eight-stage release gates
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'artifacts/market-compass/**'
+      - 'src-tauri/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/compass-roadmap-gates.yml'
+permissions:
+  contents: read
+concurrency:
+  group: compass-roadmap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  editions:
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [personal, finance]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      BASE_PATH: /market-compass-ios/
+      VITE_MC_EDITION: ${{ matrix.edition }}
+      NODE_ENV: production
+      PORT: '5173'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+      - run: pnpm install --frozen-lockfile --force
+      - run: pnpm run typecheck:libs
+      - run: pnpm --filter @workspace/market-compass run typecheck
+      - name: Build isolated edition candidate
+        shell: pwsh
+        run: |
+          $env:MC_PWA_OUT_DIR = Join-Path $env:GITHUB_WORKSPACE '.roadmap-release/${{ matrix.edition }}'
+          "MC_PWA_OUT_DIR=$env:MC_PWA_OUT_DIR" >> $env:GITHUB_ENV
+          pnpm --filter @workspace/market-compass run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prepare-offline-shell.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Ten independent synthetic browser gates
+        shell: pwsh
+        run: |
+          foreach ($iteration in 1..10) {
+            Write-Output "Edition ${{ matrix.edition }} iteration $iteration of 10"
+            node scripts/browser-release-gate.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Audit 1 - full application regression
+        shell: pwsh
+        run: node --test --test-concurrency=2 tests/*.test.mjs
+      - name: Audit 2 - encrypted storage, recovery and bounded resources
+        run: node --test tests/compact-vault-blocks.test.mjs tests/compact-vault-journal.test.mjs tests/compact-vault-resources.test.mjs tests/compact-vault-migration.test.mjs tests/compact-vault-paged-collection.test.mjs
+      - name: Audit 3 - immutable offline release integrity and edition isolation
+        run: node scripts/audit-roadmap-release.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compass-roadmap-${{ matrix.edition }}
+          path: ${{ env.MC_PWA_OUT_DIR }}
+          if-no-files-found: error
+  tauri-desktop-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build shared Personal frontend
+        env:
+          BASE_PATH: /
+          VITE_MC_EDITION: personal
+          PORT: '5173'
+        run: |
+          pnpm --filter @workspace/market-compass run build
+          mkdir -p src-tauri/icons
+          python -m pip install Pillow
+          python -c "from PIL import Image; Image.open('artifacts/market-compass/public/icons/icon-192.png').convert('RGBA').save('src-tauri/icons/icon.png')"
+      - run: cargo check --manifest-path src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compass-tauri-lock
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error

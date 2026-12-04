@@ -1,0 +1,10 @@
+[package]
+name = "compass-personal-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+base64 = "0.22"

@@ -1,3 +1,4 @@
+import {hasNativeOcr,recognizeNativePng} from './nativeOcr.ts';
 import {bankStatementDate} from './bankStatementParser.ts';
 import {layoutStandardBankPdfLines} from './standardBankPdfLayout.ts';
 /**
@@ -51,7 +52,7 @@ export function layoutSelectablePdfLines(items:ReadonlyArray<unknown>):string[]{
 export const MAX_LOCAL_PDF_PAGES = Number.POSITIVE_INFINITY;
 export const MAX_LOCAL_PDF_TEXT_CHARS = 2_000_000;
 export type PdfProgress={page:number;total:number;stage:'reading'|'extracting'};
-export type PdfReadOptions={signal?:AbortSignal;onProgress?:(progress:PdfProgress)=>void};
+export type PdfReadOptions={signal?:AbortSignal;onProgress?:(progress:PdfProgress)=>void;onOcrPage?:(page:number)=>void};
 
 export async function extractLocalPdfText(file: File, temporaryPassword = '',options:PdfReadOptions={}): Promise<string> {
   if (!(file instanceof File) || !/\.pdf$/i.test(file.name)) {
@@ -94,13 +95,32 @@ export async function extractLocalPdfText(file: File, temporaryPassword = '',opt
       // Keep explicit EOL fallback for PDFs without usable coordinates.
       const genericLines=layoutSelectablePdfLines(content.items);
       if (genericLines.length === 0) {
-        throw Error(`The PDF contains no selectable text on page ${pageNumber} of ${pdf.numPages}. Use offline OCR for scanned pages or export CSV/TXT. Nothing was saved.`);
+        if(!hasNativeOcr())throw Error(`The PDF contains no selectable text on page ${pageNumber} of ${pdf.numPages}. Use offline OCR for scanned pages or export CSV/TXT. Nothing was saved.`);
+        // Rasterize just the current blank-text page. No raw PDF leaves the
+        // WebView; native OCR receives a bounded PNG through local IPC.
+        const base=page.getViewport({scale:1});
+        const scale=Math.min(2,Math.sqrt(2_800_000/(base.width*base.height)),4000/Math.max(base.width,base.height));
+        if(!Number.isFinite(scale)||scale<=0)throw Error('PDF contains an invalid page size.');
+        const viewport=page.getViewport({scale}),canvas=document.createElement('canvas');
+        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+        const context=canvas.getContext('2d',{alpha:false});if(!context)throw Error('PDF contains a page that cannot be rasterized.');
+        try{
+          const render=page.render({canvas,canvasContext:context,viewport});
+          const cancel=()=>render.cancel();options.signal?.addEventListener('abort',cancel,{once:true});
+          try{await render.promise;}finally{options.signal?.removeEventListener('abort',cancel);}
+          options.signal?.throwIfAborted();
+          const png=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('PDF contains a page that cannot be rasterized.')),'image/png'));
+          const text=await recognizeNativePng(png,options.signal);
+          genericLines.push(...text.split(/\\r?\\n/).map(line=>line.trim()).filter(Boolean));
+          if(!genericLines.length)throw Error('PDF contains unreadable OCR text.');
+          options.onOcrPage?.(pageNumber);
+        }finally{canvas.width=0;canvas.height=0;}
       }
       // Where a native five-column statement table is present, preserve the
       // actual Payments/Deposits positions using PDF geometry. Keep only
       // institution/header context and available-balance notes from the generic
       // text to avoid treating the same row as two transactions.
-      const tableLines=layoutStandardBankPdfLines(content.items);
+      const tableLines=content.items.length?layoutStandardBankPdfLines(content.items):null;
       const pageLines=tableLines?[
         ...genericLines.filter(line=>{
           const date=bankStatementDate(line);
