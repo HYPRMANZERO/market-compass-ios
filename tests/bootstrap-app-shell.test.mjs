@@ -22,7 +22,7 @@ test('mobile banking layout keeps all six routes and a safe-area-aware tab bar',
   const css=await source('index.css');
   assert.match(app,/aria-label="Mobile app tabs"/);
   for(const route of ['/markets','/debt','/expenses','/drafts','/assistant']){
-    assert.ok(app.includes("href: '"+route+"'"),'Route missing: '+route);
+    assert.ok(app.includes("href: '"+route+"'") || app.includes("href:'"+route+"'"),'Navigation missing: '+route);
   }
   assert.match(app,/mc-tab-link/);
   assert.match(css,/\.mc-mobile-tabbar\s*\{\s*padding-bottom:\s*max\(10px,\s*env\(safe-area-inset-bottom\)\)/);
