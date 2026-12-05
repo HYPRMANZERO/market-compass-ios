@@ -1,0 +1,92 @@
+name: Compass Tauri desktop candidate
+on:
+  pull_request:
+    paths:
+      - 'artifacts/market-compass/src-tauri/**'
+      - '.github/workflows/compass-tauri-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [personal, finance]
+    env:
+      VITE_MC_EDITION: ${{ matrix.edition }}
+      NODE_ENV: production
+      PORT: '5173'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @workspace/market-compass run native:build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compass-native-web-${{ matrix.edition }}
+          path: artifacts/market-compass/dist/native
+          if-no-files-found: error
+  desktop:
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [personal, finance]
+    env:
+      VITE_MC_EDITION: ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          name: compass-native-web-${{ matrix.edition }}
+          path: artifacts/market-compass/dist/native
+      - name: Prepare native brand and icon
+        shell: powershell
+        run: |
+          $root = 'artifacts/market-compass/src-tauri'
+          $config = Get-Content "$root/tauri.conf.json" -Raw | ConvertFrom-Json
+          if ($env:VITE_MC_EDITION -eq 'finance') {
+            $config.productName = 'Compass Financial Advisor Desktop'
+            $config.identifier = 'com.marketcompass.finance.desktop'
+            $config.app.windows[0].title = 'Compass Financial Advisor'
+          }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) "$root/tauri.conf.json"), ($config | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding($false)))
+          New-Item -ItemType Directory -Path "$root/icons" -Force | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object Drawing.Bitmap 64,64
+          $g = [Drawing.Graphics]::FromImage($bitmap)
+          $g.Clear([Drawing.Color]::FromArgb(15,23,42))
+          $pen = [Drawing.Pen]::new([Drawing.Color]::White,[single]4)
+          $g.DrawEllipse($pen,9,9,46,46)
+          $g.DrawLine($pen,32,13,32,51)
+          $g.DrawLine($pen,13,32,51,32)
+          $bitmap.Save((Join-Path (Get-Location) "$root/icons/icon.png"),[Drawing.Imaging.ImageFormat]::Png)
+          $icon = [Drawing.Icon]::FromHandle($bitmap.GetHicon())
+          $stream = [IO.File]::Create((Join-Path (Get-Location) "$root/icons/icon.ico"))
+          try {$icon.Save($stream)} finally {$stream.Dispose();$icon.Dispose();$pen.Dispose();$g.Dispose();$bitmap.Dispose()}
+      - name: Resolve native dependency lock and build
+        shell: pwsh
+        run: |
+          cargo generate-lockfile --manifest-path artifacts/market-compass/src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path artifacts/market-compass/src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = 'artifacts/market-compass/src-tauri/target/release/compass-desktop.exe'
+          [IO.File]::WriteAllText("$exe.sha256",(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compass-desktop-${{ matrix.edition }}
+          path: |
+            artifacts/market-compass/src-tauri/Cargo.lock
+            artifacts/market-compass/src-tauri/target/release/compass-desktop.exe
+            artifacts/market-compass/src-tauri/target/release/compass-desktop.exe.sha256
+          if-no-files-found: error
