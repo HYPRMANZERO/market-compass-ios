@@ -322,15 +322,25 @@ async function main(){
     assert.ok(ui.rowWidth>0 && Math.abs(ui.columnWidth/ui.rowWidth-1/3)<0.025,
       'Bootstrap col-4 quick action must occupy one third of the row');
     assert.equal(ui.nav,true,'mobile tab navigation must remain');
-    assert.equal(ui.navTabs,4,'Home, Markets, AI, and Menu tabs remain visible; other sections are in Menu');
+    assert.equal(ui.navTabs,4,'Home, Spend, AI, and Menu tabs remain visible');
+    const primaryLabels=await tab.invoke(function(){
+      return [...document.querySelectorAll('[aria-label="Mobile app tabs"] .mc-tab-link')].map(x=>x.textContent.trim());
+    });
+    assert.deepEqual(primaryLabels,['Home','Spend','AI','Menu'],'exact primary mobile navigation order');
     assert.equal(ui.privacyText,true,'clear offline, manual-entry boundary must remain');
     await assertDocumentScrolling(tab,'Home on a 390px iPhone-sized viewport');
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
-      const markets=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')]
-        .find(a=>a.textContent?.includes('Markets'));
-      if(!markets)throw Error('Markets tab missing');markets.click();
+      const menu=document.querySelector('[data-testid="mobile-nav-menu"]');
+      if(!menu)throw Error('Mobile Menu tab unavailable');
+      menu.click();
+    });
+    await waitFor(()=>tab.invoke(function(){return !!document.querySelector('[aria-label="Market Compass quick menu"]');}),'mobile quick menu open for Markets');
+    await tab.invoke(function(){
+      const markets=[...document.querySelectorAll('[aria-label="Market Compass quick menu"] button')]
+        .find(a=>a.textContent?.trim()==='Markets');
+      if(!markets)throw Error('Markets menu action missing');markets.click();
     });
     await waitFor(()=>tab.invoke(function(){
       return !!document.querySelector('input[aria-label="Data Saver for market refreshes"]');
@@ -380,9 +390,15 @@ async function main(){
     });
     await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.mc-bs-quick-actions');}),'Home after Data Saver');
     await tab.invoke(function(){
-      const markets=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')]
-        .find(a=>a.textContent?.includes('Markets'));
-      markets?.click();
+      const menu=document.querySelector('[data-testid="mobile-nav-menu"]');
+      if(!menu)throw Error('Mobile Menu tab unavailable');
+      menu.click();
+    });
+    await waitFor(()=>tab.invoke(function(){return !!document.querySelector('[aria-label="Market Compass quick menu"]');}),'mobile quick menu open for Markets');
+    await tab.invoke(function(){
+      const markets=[...document.querySelectorAll('[aria-label="Market Compass quick menu"] button')]
+        .find(a=>a.textContent?.trim()==='Markets');
+      if(!markets)throw Error('Markets menu action missing');markets.click();
     });
     await waitFor(()=>tab.invoke(function(){
       return !!document.querySelector('input[aria-label="Data Saver for market refreshes"]');
@@ -445,15 +461,8 @@ async function main(){
     assert.equal(await tab.invoke(function(){return !!document.querySelector('[aria-label="Account actions"]');}),true,'account options must open directly from Home');
     await tab.invoke(function(){document.querySelector('button[aria-label="Close account actions"]')?.click();});
     await tab.invoke(function(){
-      const menu=document.querySelector('[data-testid="mobile-nav-menu"]');
-      if(!menu)throw Error('Mobile Menu tab unavailable');
-      menu.click();
-    });
-    await waitFor(()=>tab.invoke(function(){return !!document.querySelector('[aria-label="Market Compass quick menu"]');}),'mobile quick menu open for Spend');
-    await tab.invoke(function(){
-      const item=[...document.querySelectorAll('[aria-label="Market Compass quick menu"] button')]
-        .find(x=>x.textContent?.includes('Spend history'));
-      if(!item)throw Error('Spend history action missing from menu');
+      const item=document.querySelector('[data-testid="mobile-nav-expenses"]');
+      if(!item)throw Error('Primary Spend tab missing');
       item.click();
     });
     await expectText(tab,'Your finances','Spend landing page');
@@ -627,7 +636,7 @@ async function main(){
       home.click();
     });
     await expectText(tab,'YOUR FINANCIAL SPACE','desktop Home reopened');
-    // Full-viewport AI is route-specific and uses the same bottom dock on desktop.
+    // Desktop AI retains the desktop sidebar and uses the remaining viewport.
     await tab.invoke(function(){
       const link=document.querySelector('[data-testid="link-nav-local-assistant"]')||
         [...document.querySelectorAll('aside a')].find(x=>x.getAttribute('href')?.endsWith('/assistant'));
@@ -644,18 +653,20 @@ async function main(){
       if(!shell||!page||!composer||!dock||!log)return null;
       const p=page.getBoundingClientRect(),c=composer.getBoundingClientRect(),d=dock.getBoundingClientRect();
       const aside=document.querySelector('[aria-label="Desktop navigation"]');
-      return {width:p.width,height:p.height,viewportWidth:innerWidth,viewportHeight:innerHeight,
-        dockTop:d.top,dockBottom:d.bottom,dockHeight:d.height,composerBottom:c.bottom,
-        sideVisible:!!aside?.getBoundingClientRect().width,chatScroll:getComputedStyle(log).overflowY,
+      const side=aside?.getBoundingClientRect();
+      if(!side?.width||p.width<=0)return null;
+      return {width:p.width,left:p.left,right:p.right,height:p.height,viewportWidth:innerWidth,viewportHeight:innerHeight,
+        dockHeight:d.height,composerBottom:c.bottom,sideRight:side.right,sideWidth:side.width,
+        sideVisible:getComputedStyle(aside).display!=='none',chatScroll:getComputedStyle(log).overflowY,
         rootHeight:document.documentElement.scrollHeight};
     }),'desktop chat layout geometry');
-    assert.ok(desktopChat.width>=desktopChat.viewportWidth-2&&!desktopChat.sideVisible,'AI occupies full desktop width: '+JSON.stringify(desktopChat));
-    assert.ok(desktopChat.dockHeight>=54&&Math.abs(desktopChat.dockBottom-desktopChat.viewportHeight)<=3,'desktop dock at viewport bottom: '+JSON.stringify(desktopChat));
-    assert.ok(Math.abs(desktopChat.composerBottom-desktopChat.dockTop)<=3&&desktopChat.chatScroll==='auto','composer directly above dock; chat scrolls: '+JSON.stringify(desktopChat));
+    assert.ok(desktopChat.sideVisible&&desktopChat.sideWidth>=200&&Math.abs(desktopChat.left-desktopChat.sideRight)<=3&&Math.abs(desktopChat.right-desktopChat.viewportWidth)<=3,'AI fills workspace beside desktop sidebar: '+JSON.stringify(desktopChat));
+    assert.equal(desktopChat.dockHeight,0,'mobile dock must be hidden on desktop AI');
+    assert.ok(Math.abs(desktopChat.composerBottom-desktopChat.viewportHeight)<=3&&desktopChat.chatScroll==='auto','composer at desktop viewport bottom; chat scrolls: '+JSON.stringify(desktopChat));
     assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
-    await tab.invoke(function(){document.querySelector('[data-testid="mobile-nav-home"]')?.click();});
+    await tab.invoke(function(){document.querySelector('[data-testid="link-nav-overview"]')?.click();});
     await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');
-    console.log('PASS: desktop AI full viewport, bottom dock, composer and independent chat scrolling');
+    console.log('PASS: desktop AI sidebar, hidden mobile dock, composer and independent chat scrolling');
 
     await tab.command('Emulation.setDeviceMetricsOverride',{
       width:390,height:844,deviceScaleFactor:3,mobile:true

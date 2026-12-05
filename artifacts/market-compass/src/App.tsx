@@ -410,9 +410,9 @@ const isFinanceEdition = () => currentAssistantEdition() === 'finance';
 
 const navItems = [
   { href: '/', label: 'Overview', icon: Compass },
-  { href: '/markets', label: 'Markets', icon: Activity },
+  { href: '/expenses', label: 'Spend', icon: ReceiptText },
   { href: '/debt', label: 'Debt plan', icon: Landmark },
-  { href: '/expenses', label: 'Expenses', icon: ReceiptText },
+
   { href: '/drafts', label: 'Drafts', icon: FileClock },
   { href: '/assistant', label: 'Local assistant', icon: CircleHelp },
 ];
@@ -455,7 +455,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
   const [menuOpen,setMenuOpen]=useState(false);
   const [path,navigate] = useLocation();
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
-  const active = navItems.find((item) => item.href === path) ?? navItems[0];
+  const active = navItems.find((item) => item.href === path) ?? ({href:path,label:path==='/markets'?'Markets':'Menu'});
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener('online', update);
@@ -547,7 +547,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
     if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   };
   return <div className={'min-h-[100dvh] bg-background text-foreground '+(path==='/assistant'?'mc-fullscreen-chat-shell':'lg:grid lg:grid-cols-[248px_minmax(0,1fr)]')}>
-    <aside className={'hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:h-[100dvh] lg:flex-col '+(path==='/assistant'?'':'lg:flex')} aria-label="Desktop navigation">
+    <aside className={'hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:h-[100dvh] lg:flex-col lg:flex'} aria-label="Desktop navigation">
       <div className="flex h-full w-full flex-col border-r border-sidebar-border px-5 py-6">
         <Link href="/" className="flex items-center gap-3">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground"><Compass size={21} strokeWidth={1.8}/></span>
@@ -630,7 +630,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
     <IonFooter className="mc-ionic-footer lg:hidden">
       <nav aria-label="Mobile app tabs" className="mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 lg:hidden">
        <div className="fin-dock">
-         {navItems.filter(item => ['/', '/markets', '/assistant'].includes(item.href)).map(({ href, label, icon: Icon }) => {
+         {navItems.filter(item => ['/', '/expenses', '/assistant'].includes(item.href)).map(({ href, label, icon: Icon }) => {
            const selected = href === path;
            const short = label === 'Overview' ? 'Home' : label === 'Local assistant' ? 'AI' : label;
            return <Link key={href} href={href} aria-current={selected ? 'page' : undefined} aria-label={label}
@@ -641,7 +641,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
            </Link>;
          })}
          <button type="button" data-testid="mobile-nav-menu" data-menu="true" aria-label="Open Market Compass menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(true)}
-           className={`mc-tab-link fin-tab fin-tab-menu ${menuOpen || !['/','/markets','/assistant'].includes(path) ? 'is-active' : ''}`}>
+           className={`mc-tab-link fin-tab fin-tab-menu ${menuOpen || !['/','/expenses','/assistant'].includes(path) ? 'is-active' : ''}`}>
            <span className="fin-tab-icon"><Menu size={21} strokeWidth={2.1}/></span>
            <span className="fin-tab-label">Menu</span>
            {pending > 0 && <span className="fin-tab-badge">{pending > 99 ? '99+' : pending}</span>}
