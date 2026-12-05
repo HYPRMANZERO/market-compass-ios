@@ -20,7 +20,11 @@ for(const name of list){
  const path=resolve(root,name);assert.ok(path.startsWith(root+sep));const data=await readFile(path);assert.ok(data.length>0);
  digest.update(name+'\0');digest.update(createHash('sha256').update(data).digest());bytes+=data.length;
 }
+const policy=edition==='personal'?'offline-first':'network-first';
+const template=await readFile(new URL('../artifacts/market-compass/public/sw.js',import.meta.url),'utf8');
+digest.update(template).update(policy);
 const id=digest.digest('hex').slice(0,16);assert.ok(sw.includes('mc-offline-'+id),'Offline cache does not bind release bytes');
+assert.equal(sw,template.replace('__PRECACHE_JSON__',JSON.stringify(list)).replaceAll('__BUILD_ID__',id).replace('__NAVIGATION_POLICY__',policy),'Prepared worker must match release source and edition policy');
 assert.ok(list.includes('./index.html')&&list.some(x=>x.endsWith('.js'))&&list.some(x=>x.endsWith('.css')));
 assert.ok(list.includes('./salary-reminder.ics'));
 console.log(JSON.stringify({audit:'release-integrity-and-offline-allowlist',edition,files:list.length,bytes,cacheId:id,passed:true}));
