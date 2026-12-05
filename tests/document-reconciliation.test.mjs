@@ -106,3 +106,16 @@ test('reviewer excludes flagged rows from BOTH bulk shortcuts and confirms overr
   assert.match(code,/window\.confirm/);
   assert.doesNotMatch(code,/fetch\(|sendBeacon\(/);
 });
+
+test('recurring matching merchant and amount on different dates are not duplicate movements',()=>{
+  const source=doc(['20/11/2026,Synthetic groceries,225.00,','21/11/2026,Synthetic groceries,225.00,']);
+  const previous=[saved('prior-month','2026-10-20','Synthetic groceries',225)];
+  const report=review(source,previous);
+  assert.equal(report.matchesApproved,0);
+  assert.equal(report.repeatedInFile,0);
+  assert.equal(report.bulkSafeCount,2);
+  const choices=source.lines.map((_,lineIndex)=>({lineIndex,...preparedDocumentReview(source,lineIndex)}));
+  const approved=applyReviewedDocumentToLedger(source,previous,choices,'ZAR',when);
+  assert.equal(approved.length,3);
+  assert.equal(new Set(approved.map(row=>row.id)).size,3);
+});

@@ -1,4 +1,4 @@
-import {useMemo,useState,type Dispatch,type SetStateAction} from 'react';
+import {useMemo,useState,useRef,type Dispatch,type SetStateAction} from 'react';
 import PagedRows from './PagedRows';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
 import {preparedDocumentReview} from '@/lib/reviewSuggestions';
@@ -36,6 +36,8 @@ export default function ReviewedDocumentLedger({
 }:Props){
   const [localDraft,setLocalDraft]=useState<Record<number,ReviewRow>>({});
   const draft=reviewDraft??localDraft,setDraft=onReviewDraftChange??setLocalDraft;
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [view,setView]=useState<'all'|'selected'>('all');
   const [feedback,setFeedback]=useState('');
   const [error,setError]=useState('');
   const applied=documentAppliedIndices(document,entries);
@@ -68,9 +70,10 @@ export default function ReviewedDocumentLedger({
   const suggested=ready.filter(({index})=>{
     const row=draft[index]??initialRow(index);
     // Only fully prepared, unflagged, source-dated rows can be bulk-selected.
-    return risks[index]?.bulkSafe===true&&Boolean(row.date&&row.kind&&row.category);
+    return risks[index]?.bulkSafe===true&&Boolean(row.date===document.lines[index].date&&row.kind&&row.category&&allowedDocumentCategories(row.kind).includes(row.category));
   });
   const selected=document.lines.map((_,i)=>i).filter(i=>draft[i]?.checked&&!applied.has(i));
+  const visibleRows=document.lines.map((line,index)=>({line,index})).filter(({index})=>view==='all'||selected.includes(index));
   const canApply=currency==='ZAR'&&!currencyReviewRequired;
   const prepared=document.lines.map((_,i)=>({index:i,proposal:preparedDocumentReview(document,i,region)}))
     .filter((item):item is {index:number;proposal:NonNullable<typeof item.proposal>}=>
@@ -88,7 +91,7 @@ export default function ReviewedDocumentLedger({
       }
       return next;
     });
-    setError('');setFeedback('');
+    setView('selected');setError('');setFeedback('');
   };
   const change=(index:number,fields:Partial<ReviewRow>)=>{
     setDraft(old=>{
@@ -129,13 +132,18 @@ export default function ReviewedDocumentLedger({
       setFeedback(decisions.length+' approved line(s) added to Spend. Open Monthly Expenses and select the relevant 26th–25th salary cycle. These are not confirmed bank balances; export an encrypted vault backup after auto-save.');
     }catch(e){setError(e instanceof Error?e.message:'Cannot apply these reviewed document lines.');}
   }
-  return <details className="mt-3 rounded-2xl border border-primary/20 bg-primary/[.035] p-3 sm:p-4">
-    <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-2 text-[12px] font-semibold">
-      <span>Review and add to Spend</span>
-      <span className="rounded-full bg-background px-2.5 py-1 text-[10px] font-medium">
-        {applied.size} posted
-      </span>
-    </summary>
+  return <>
+    <button type="button" className="mt-3 flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3 text-[13px] font-semibold" onClick={()=>{setView(selected.length?'selected':'all');dialog.current?.showModal();}}>
+      <span>Review and add to Spend</span><span>{applied.size} posted</span>
+    </button>
+    <dialog ref={dialog} aria-label="Full-screen document transaction review" className="fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 bg-background p-0 text-foreground" onClick={event=>event.stopPropagation()}>
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="shrink-0 border-b border-border bg-card px-4 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between gap-3"><h2 className="text-base font-bold">Review transactions</h2><button type="button" autoFocus className="min-h-11 rounded-xl border border-border px-3 text-[13px] font-semibold" onClick={()=>dialog.current?.close()}>Done</button></div>
+        <p className="truncate text-xs text-muted-foreground">{maskDocumentPII(document.label)} · {applied.size} posted</p>
+      </header>
+      <div data-testid="document-review-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+    <details className="rounded-xl border border-border bg-card px-3 py-2"><summary className="min-h-11 cursor-pointer text-[13px] font-semibold">Source details and review safeguards</summary>
     <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
       Explicit transaction dates are populated automatically; no duplicate date entry is needed.
       You can prepare clear source-labelled rows together and approve once to record them.
@@ -182,6 +190,7 @@ export default function ReviewedDocumentLedger({
           Nothing is merged, deleted or posted automatically.
         </p>
       </div>}
+    </details>
     {prepared.length>0&&<button type="button" disabled={!canApply} onClick={selectPrepared}
       className="mt-3 min-h-11 w-full rounded-xl border border-primary/30 bg-primary/10 px-3 text-[12px] font-semibold disabled:opacity-40">
       Prepare {prepared.length} unflagged dated transaction(s) for one approval
@@ -193,19 +202,24 @@ export default function ReviewedDocumentLedger({
           ...Object.fromEntries(suggested.map(({index})=>[
             index,{...(old[index]??initialRow(index)),checked:true}
           ]))}));
-        setError('');setFeedback('');
+        setView('selected');setError('');setFeedback('');
       }}>
       Select {suggested.length} suggested transactions
     </button>}
-    <div className="mt-3 max-h-[58vh] space-y-2 overflow-y-auto rounded-xl border border-border bg-background/40 p-2 sm:max-h-[640px] sm:p-3">
-      <PagedRows items={document.lines} label="document review rows" render={(line,index)=>{
+    <div className="mt-3 flex flex-wrap gap-2" aria-label="Transaction review view">
+      <button type="button" aria-pressed={view==='all'} className="min-h-11 rounded-lg border border-border px-3 text-xs font-semibold aria-pressed:bg-primary/10" onClick={()=>setView('all')}>All rows ({document.lines.length})</button>
+      <button type="button" aria-pressed={view==='selected'} className="min-h-11 rounded-lg border border-border px-3 text-xs font-semibold aria-pressed:bg-primary/10" onClick={()=>setView('selected')}>Selected ({selected.length})</button>
+    </div>
+    <div className="mt-3 space-y-2" data-testid="document-review-rows">
+      {visibleRows.length===0&&<p role="status" className="rounded-xl border border-border p-4 text-sm">No selected transactions. Return to All rows to select individual entries.</p>}
+      <PagedRows key={view} items={visibleRows} label="document review rows" render={({line,index})=>{
         const already=applied.has(index);
         const risk=risks[index];
         const categoryConflict=categoryConflicts.get(index);
         const blocked=documentRowBlockReason(document,line);
         const unusable=line.amount===null||line.amount===0||Boolean(blocked)||Boolean(risk?.futureDated);
         const row=draft[index]??initialRow(index);
-        const proposal=preparedDocumentReview(document,index);
+        const proposal=preparedDocumentReview(document,index,region);
         const options=row.kind?allowedDocumentCategories(row.kind):[];
         return <div key={index} className={`rounded-xl border bg-background p-3 ${row.checked ? 'border-primary/40 shadow-sm' : 'border-border'}`}>
           <label className="flex items-start gap-2 text-[12px] font-semibold">
@@ -277,7 +291,9 @@ export default function ReviewedDocumentLedger({
         </div>;
       }}/>
     </div>
-    <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+    </div>
+    <footer className="shrink-0 border-t border-border bg-card px-4 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]">
+    <p aria-live="polite" className="text-[11px] leading-5 text-muted-foreground">
       {selected.length} selected; {ready.length} available to review, {pendingUnsorted} uncategorized. This shows only
       extracted lines, not the full file. Imported entries do not update lender
       balances, current cash or the private desktop's document inventory.
@@ -289,5 +305,8 @@ export default function ReviewedDocumentLedger({
     </button>
     {error&&<p role="alert" className="mt-2 text-[12px] text-destructive">{error}</p>}
     {feedback&&<p role="status" className="mt-2 text-[12px] text-muted-foreground">{feedback}</p>}
-  </details>;
+    </footer>
+    </div>
+    </dialog>
+  </>;
 }

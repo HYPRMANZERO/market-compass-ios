@@ -1149,6 +1149,33 @@ async function main(){
     });
     await expectText(tab,'Import & review','return to Spend from review inbox');
     console.log('PASS: synthetic Home review inbox counts imported evidence, no automatic posting');
+    // Saved-document review must open as a top-layer, single-scroll workspace.
+    await waitFor(()=>tab.invoke(function(){
+      const item=[...document.querySelectorAll('#mc-financial-files details')].find(x=>x.querySelector('summary')?.textContent.includes('synthetic-2026-11.csv'));
+      if(!item)return false;
+      if(!item.open)item.querySelector('summary').click();
+      return !![...item.querySelectorAll('button')].find(b=>b.textContent.includes('Review and add to Spend'));
+    }),'saved synthetic document available for full-screen review');
+    await click(tab,'Review and add to Spend');
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Full-screen document transaction review"]')),'full-screen document review open');
+    const reviewLayout=await tab.invoke(function(){
+      const dialog=document.querySelector('dialog[open]');
+      const bounds=dialog.getBoundingClientRect(),scroll=dialog.querySelector('[data-testid="document-review-scroll"]'),rows=dialog.querySelector('[data-testid="document-review-rows"]');
+      return {width:bounds.width,height:bounds.height,vw:innerWidth,vh:innerHeight,scroll:getComputedStyle(scroll).overflowY,rows:getComputedStyle(rows).overflowY};
+    });
+    assert.ok(Math.abs(reviewLayout.width-reviewLayout.vw)<=2&&Math.abs(reviewLayout.height-reviewLayout.vh)<=2&&reviewLayout.scroll==='auto'&&reviewLayout.rows!=='auto','full-screen document review single scroll: '+JSON.stringify(reviewLayout));
+    await click(tab,'Select 1 suggested transactions');
+    const selection=await tab.invoke(function(){
+      const dialog=document.querySelector('dialog[open]'),row=dialog.querySelector('[data-testid="document-review-rows"]');
+      return {checked:row.querySelector('input[type="checkbox"]')?.checked,kind:row.querySelector('select[aria-label^="Type for imported line"]')?.value,category:row.querySelector('select[aria-label^="Category for imported line"]')?.value,selected:[...dialog.querySelectorAll('button[aria-pressed="true"]')].some(b=>b.textContent.includes('Selected (1)'))};
+    });
+    assert.ok(selection.checked&&selection.kind&&selection.category&&selection.selected,'suggested selection visible with editable fields: '+JSON.stringify(selection));
+    await tab.invoke(()=>document.querySelector('dialog[open] button[autofocus]')?.click());
+    // React may not emit the autofocus attribute; use the accessible text if needed.
+    await tab.invoke(()=>{const dialog=document.querySelector('dialog[open]');if(dialog)[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Done').click();});
+    await waitFor(()=>tab.invoke(()=>!document.querySelector('dialog[open][aria-label="Full-screen document transaction review"]')),'review closes without posting');
+    console.log('PASS: full-screen saved-document review, visible selected suggestions and no auto-post');
+
 
     await chooseFiles(tab,picker,[{...firstCsv,name:'synthetic-renamed.csv'}]);
     await waitFor(()=>tab.invoke(function(){
