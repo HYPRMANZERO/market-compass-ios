@@ -151,7 +151,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         are processed across all pages with visible progress; a 64 MB on-device
         memory ceiling remains to prevent Safari crashes. Source evidence is
         bounded for encrypted storage and any truncation is disclosed.
-        Scanned PDFs, photographs, Word and Excel need a separate local extractor.
+        Scanned PDFs can be processed with the offline OCR review exporter on HYPRBOX, then imported here as its encrypted JSON review package. Enter its one-time transfer password below. OCR can misread values; compare every row with the original. Photographs, Word and Excel need a separate local extractor.
         Originals remain on the device. Do not use online converters for
         private financial documents.
       </p>
@@ -164,12 +164,12 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         className="mt-1 min-h-12 w-full rounded-xl border border-input bg-background px-3 text-[16px]"/>
     </label>
     <details className="mt-3 rounded-xl border border-border bg-background px-3 py-2">
-      <summary className="min-h-11 cursor-pointer text-[12px] font-semibold">Password-protected PDF? Open one-time password</summary>
+      <summary className="min-h-11 cursor-pointer text-[12px] font-semibold">Password-protected PDF? Open one-time password (also for encrypted OCR reviews)</summary>
       <label className="mt-2 block text-[12px] font-semibold">
-        Temporary PDF password (only if required)
+        Temporary PDF or OCR transfer password (only if required)
         <input ref={passwordInput} type="password" autoComplete="off" spellCheck={false}
           aria-label="Temporary PDF password, never stored"
-          placeholder="Enter the PDF password before selecting the file"
+          placeholder="Enter the PDF or OCR transfer password"
           className="mt-1 min-h-12 w-full rounded-xl border border-input bg-background px-3 text-[16px]"/>
       </label>
       <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
@@ -202,6 +202,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
     </p>
     {preview && <section className="mt-3 space-y-3 rounded-xl border border-border bg-muted/40 p-3">
       <p className="text-[11px] font-semibold">Review {reviewIndex+1} of {batchCount} · {remaining.length} remaining</p>
+      {preview.label.startsWith('OCR review: ')&&<p role="status" className="rounded-xl border border-border p-3 text-[12px]">Local OCR review: compare every amount and date against the original scan. This is not bank-verified evidence.</p>}
       <p className="text-[12px] font-semibold">
         Review {preview.lines.length} extracted lines · {maskDocumentPII(preview.label)}
       </p>

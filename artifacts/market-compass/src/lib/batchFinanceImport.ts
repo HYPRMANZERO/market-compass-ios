@@ -6,6 +6,7 @@ import {extractLocalFinanceDocument,MAX_FINANCE_FILES,MAX_FINANCE_FILE_BYTES,
  type LocalFinanceDocument} from './localFinanceDocs.ts';
 import {classifyImportFailure,type ImportRecoveryFailure} from './documentImportRecovery.ts';
 import {extractLocalPdfText,MAX_LOCAL_PDF_BYTES,type PdfProgress} from './localPdfText.ts';
+import {openDesktopOcrReview} from './ocrReviewTransfer.ts';
 export type BatchImportSummary={
   drafts:LocalFinanceDocument[];duplicateCount:number;failedCount:number;
   passwordRequiredCount:number;oversizeCount:number;failures:ImportRecoveryFailure[];
@@ -42,12 +43,15 @@ export async function importFinanceBatch(files:readonly File[],options:BatchRead
   }
   try{
    // Keep a single PDF in memory at once; do not access a folder or path.
-   const text=pdf?await reader(file,options.password,{
+   let text=pdf?await reader(file,options.password,{
       signal:options.signal,
       onProgress:p=>options.progress?.({file:i+1,total:files.length,
         page:p.page,pages:p.total,stage:p.stage})
     }):await file.text();
    options.signal?.throwIfAborted();
+   const ocr=!pdf&&/\.json$/i.test(file.name)?await openDesktopOcrReview(text,options.password):null;
+   options.signal?.throwIfAborted();
+   if(ocr!==null)text=ocr;
    // Stable local digest prevents replaying the same extracted document into
    // different encrypted records. No raw text or file bytes are persisted.
    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
@@ -57,7 +61,8 @@ export async function importFinanceBatch(files:readonly File[],options:BatchRead
    if(ids.has(id)){result.duplicateCount++;continue;}
    const safeLabel=options.label.trim()||'Financial document '+(i+1);
    options.progress?.({file:i+1,total:files.length,page:0,pages:0,stage:'classifying'});
-   const draft=extractLocalFinanceDocument(file.name,text,safeLabel,{id});
+   const reviewLabel=ocr!==null?('OCR review: '+safeLabel).slice(0,70):safeLabel;
+   const draft=extractLocalFinanceDocument(ocr!==null?'desktop-ocr-review.pdf':file.name,text,reviewLabel,{id});
    if(!draft.lines.length)throw Error('No reviewed financial facts.');
    ids.add(id);
    result.drafts.push(draft);

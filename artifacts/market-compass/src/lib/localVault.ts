@@ -135,22 +135,137 @@ function openDb(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error ?? new Error('Cannot open local storage'));
   });
 }
-export async function readVault(): Promise<EncryptedRecord | null> {
-  const db = await openDb();
-  try { return await new Promise((resolve, reject) => {
-    const req = db.transaction(OBJECT_STORE, 'readonly').objectStore(OBJECT_STORE).get(RECORD_KEY);
-    req.onsuccess = () => resolve((req.result as EncryptedRecord | undefined) ?? null);
-    req.onerror = () => reject(req.error);
-  }); } finally { db.close(); }
+const AUTHORITY_KEY='workspace-journal-authority';
+const ROLLBACK_PREFIX='workspace-legacy-rollback-';
+export type JournalAuthority={
+  version:1;
+  kind:'compactvault-journal';
+  namespace:string;
+  nonce:string;
+  activatedAt:string;
+};
+export type WorkspaceAuthority=
+  | {kind:'legacy';record:EncryptedRecord|null}
+  | {kind:'journal';pointer:JournalAuthority}
+  | {kind:'conflict';pointer:JournalAuthority;legacy:EncryptedRecord|null};
+function validPointer(value:unknown):value is JournalAuthority{
+  if(!value||typeof value!=='object')return false;
+  const v=value as Partial<JournalAuthority>;
+  return v.version===1&&v.kind==='compactvault-journal'&&typeof v.namespace==='string'&&/^migration-[0-9a-f-]{36}$/.test(v.namespace)&&typeof v.nonce==='string'&&/^[0-9a-f]{32}$/.test(v.nonce)&&typeof v.activatedAt==='string'&&Number.isFinite(Date.parse(v.activatedAt))&&Object.keys(v).sort().join(',')==='activatedAt,kind,namespace,nonce,version';
 }
-export async function writeVault(record: EncryptedRecord): Promise<void> {
-  validateRecord(record);
-  const db = await openDb();
-  try { await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(OBJECT_STORE, 'readwrite');
-    tx.objectStore(OBJECT_STORE).put(record, RECORD_KEY);
-    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
-  }); } finally { db.close(); }
+export function sameJournalAuthority(a:JournalAuthority,b:JournalAuthority){
+ return a.version===b.version&&a.kind===b.kind&&a.namespace===b.namespace&&a.nonce===b.nonce&&a.activatedAt===b.activatedAt;
+}
+function sameRecord(a:EncryptedRecord|null,b:EncryptedRecord|null){
+ if(!a||!b)return a===b;
+ return a.version===b.version&&a.kdf===b.kdf&&a.iterations===b.iterations&&a.cipher===b.cipher&&a.compression===b.compression&&a.originalBytes===b.originalBytes&&a.packedBytes===b.packedBytes&&a.salt===b.salt&&a.iv===b.iv&&a.ciphertext===b.ciphertext&&a.updatedAt===b.updatedAt;
+}
+function authorityOf(raw:unknown,marker:unknown):WorkspaceAuthority{
+ if(marker!==undefined&&marker!==null){
+  if(!validPointer(marker))throw Error('CompactVault authority marker is damaged. Preserve website data.');
+  if(validPointer(raw)&&sameJournalAuthority(raw,marker))return {kind:'journal',pointer:marker};
+  // Older cached clients may still have an unlocked legacy workspace. Never
+  // silently select their replacement or the journal after detecting this.
+  let legacy:EncryptedRecord|null=null;
+  try{validateRecord(raw);legacy=raw;}catch{/* Invalid or missing legacy state; preserve both stores. */}
+  return {kind:'conflict',pointer:marker,legacy};
+ }
+ if(raw===undefined||raw===null)return {kind:'legacy',record:null};
+ validateRecord(raw);
+ return {kind:'legacy',record:raw};
+}
+async function authorityTransaction<T>(mode:IDBTransactionMode,fn:(store:IDBObjectStore,state:WorkspaceAuthority,set:(v:T)=>void)=>void):Promise<T>{
+ const db=await openDb();
+ try{
+  return await new Promise<T>((resolve,reject)=>{
+   let tx:IDBTransaction;
+   if(mode==='readwrite'){try{tx=db.transaction(OBJECT_STORE,mode,{durability:'strict'});}catch{tx=db.transaction(OBJECT_STORE,mode);}}
+   else tx=db.transaction(OBJECT_STORE,mode);
+   const store=tx.objectStore(OBJECT_STORE);
+   let value:T,ready=false,failure:unknown;
+   tx.oncomplete=()=>ready?resolve(value):reject(Error('Vault transaction did not complete.'));
+   tx.onabort=()=>reject(failure??tx.error??Error('Vault transaction aborted.'));
+   const raw=store.get(RECORD_KEY),marker=store.get(AUTHORITY_KEY);
+   let n=0;
+   function loaded(){
+    if(++n!==2)return;
+    try{fn(store,authorityOf(raw.result,marker.result),v=>{value=v;ready=true;});}
+    catch(e){failure=e;try{tx.abort();}catch{reject(e);}}
+   }
+   raw.onsuccess=loaded;marker.onsuccess=loaded;
+  });
+ }finally{db.close();}
+}
+export async function readWorkspaceAuthority(){
+ return authorityTransaction<WorkspaceAuthority>('readonly',(_store,state,set)=>set(state));
+}
+export async function readVault():Promise<EncryptedRecord|null>{
+ const state=await readWorkspaceAuthority();
+ if(state.kind!=='legacy')throw Error('The CompactVault journal is authoritative. Use the journal-aware app.');
+ return state.record;
+}
+export async function writeVault(record:EncryptedRecord):Promise<void>{
+ validateRecord(record);
+ return authorityTransaction<void>('readwrite',(store,state,set)=>{
+  if(state.kind!=='legacy')throw Error('Legacy writes are disabled while CompactVault is authoritative.');
+  store.put(record,RECORD_KEY);set(undefined);
+ });
+}
+/** Exact legacy compare-and-swap for a journal-aware application. */
+export async function writeVaultIfCurrent(expected:EncryptedRecord|null,record:EncryptedRecord):Promise<void>{
+ validateRecord(record);
+ return authorityTransaction<void>('readwrite',(store,state,set)=>{
+  if(state.kind!=='legacy'||!sameRecord(state.record,expected))throw Error('Workspace changed in another session. Reopen before saving.');
+  store.put(record,RECORD_KEY);set(undefined);
+ });
+}
+/** Called only after the isolated journal has been fully restored and verified.
+ * Legacy source, rollback, marker and pointer are switched in one transaction.
+ * Older clients that unlock after this point cannot decrypt the pointer.
+ */
+export async function activateJournalAuthority(expected:EncryptedRecord,pointer:JournalAuthority):Promise<void>{
+ validateRecord(expected);if(!validPointer(pointer))throw Error('Invalid journal authority.');
+ return authorityTransaction<void>('readwrite',(store,state,set)=>{
+  if(state.kind!=='legacy'||!sameRecord(state.record,expected))throw Error('Legacy workspace changed; migration not activated.');
+  store.add(expected,ROLLBACK_PREFIX+pointer.nonce);
+  store.add(pointer,AUTHORITY_KEY);
+  store.put(pointer,RECORD_KEY);set(undefined);
+ });
+}
+export async function assertJournalAuthority(pointer:JournalAuthority):Promise<void>{
+ const state=await readWorkspaceAuthority();
+ if(state.kind!=='journal'||!sameJournalAuthority(state.pointer,pointer))throw Error('Vault authority changed in another session. Both copies must be preserved; reopen for recovery.');
+}
+export async function readJournalRollback(pointer:JournalAuthority):Promise<EncryptedRecord>{
+ if(!validPointer(pointer))throw Error('Invalid journal authority.');
+ const db=await openDb();
+ try{return await new Promise<EncryptedRecord>((resolve,reject)=>{
+  const tx=db.transaction(OBJECT_STORE,'readonly'),req=tx.objectStore(OBJECT_STORE).get(ROLLBACK_PREFIX+pointer.nonce);
+  req.onsuccess=()=>{try{validateRecord(req.result);resolve(req.result);}catch(e){reject(e);}};
+  req.onerror=()=>reject(req.error);
+ });}finally{db.close();}
+}
+/** Explicit restore only. Retains the old journal database and legacy backup;
+ * a conflicting older-client record gets its own immutable recovery slot.
+ */
+export async function restoreWorkspaceAuthority(expected:WorkspaceAuthority,record:EncryptedRecord):Promise<void>{
+ validateRecord(record);
+ return authorityTransaction<void>('readwrite',(store,state,set)=>{
+  if(expected.kind==='legacy'){
+   if(state.kind!=='legacy'||!sameRecord(state.record,expected.record))throw Error('Workspace changed; restore cancelled.');
+   if(state.record)store.add(state.record,'workspace-restore-rollback-'+crypto.randomUUID());
+  }else{
+   if(state.kind==='legacy'||state.kind!==expected.kind||!sameJournalAuthority(state.pointer,expected.pointer))throw Error('Workspace authority changed; restore cancelled.');
+   if(state.kind==='conflict'){
+    if(expected.kind!=='conflict'||!sameRecord(state.legacy,expected.legacy))throw Error('Conflicting workspace changed; restore cancelled.');
+    if(state.legacy)store.add(state.legacy,'workspace-restore-rollback-'+crypto.randomUUID());
+   }
+   // Retain pointer as a recovery reference, not as active authority.
+   store.add(state.pointer,'workspace-retired-journal-'+state.pointer.nonce);
+   store.delete(AUTHORITY_KEY);
+  }
+  store.put(record,RECORD_KEY);set(undefined);
+ });
 }
 export function downloadVault(record: EncryptedRecord): void {
   const blob = new Blob([JSON.stringify(record)], { type: 'application/json' });

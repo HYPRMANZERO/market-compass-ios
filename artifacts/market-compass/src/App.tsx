@@ -77,7 +77,9 @@ import {
   LoaderCircle, Menu, Plus, ReceiptText, Search, Share, ShieldCheck, Trash2, TrendingUp, Upload, WalletCards, X,
 } from 'lucide-react';
 import { Link, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
-import { encryptWorkspace, decryptWorkspace, readVault, writeVault, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
+import {encodeWorkspaceMoney,decodeWorkspaceMoney} from '@/lib/exactLedgerStorage';
+import { encryptWorkspace, decryptWorkspace, readWorkspaceAuthority, writeVaultIfCurrent, restoreWorkspaceAuthority, shareVaultToFiles, storeDailySnapshot, validateRecord, compressionSummary, type EncryptedRecord } from '@/lib/localVault';
+import {openWorkspaceSession,activateWorkspaceJournal,prepareAuthorityRecovery,type WorkspaceSession} from '@/lib/workspaceSession';
 import { backupDue, localDate, loadDailyBackupSettings, persistDailyBackupSettings, type DailyBackupSettings } from '@/lib/dailyBackup';
 
 const queryClient = new QueryClient();
@@ -102,167 +104,237 @@ function readLegacyWorkspace(): WorkspaceData {
   } catch { return defaultData; }
 }
 function useWorkspaceVault() {
-  const [data, setRestoredData] = useState<WorkspaceData>(defaultData);
-  // UI changes and their journal evidence enter the same encrypted workspace
-  // update. Unlock/import/lock bypass this wrapper: restoration is not a new
-  // financial transaction. No network request is triggered here.
+  const [data,setRestoredData]=useState<WorkspaceData>(defaultData);
   const setData:Dispatch<SetStateAction<WorkspaceData>>=useCallback(update=>{
     const id=crypto.randomUUID(),createdAt=new Date().toISOString();
     setRestoredData(old=>captureFinanceChange(old,typeof update==='function'?update(old):update,id,createdAt));
   },[]);
-  const [password, setPassword] = useState<string | null>(null);
-  const [initializing, setInitializing] = useState(true);
-  const [hasVault, setHasVault] = useState(false);
-  const [hasLegacy, setHasLegacy] = useState(false);
-  const [error, setError] = useState('');
-  const [savedAt, setSavedAt] = useState('');
-  const [lastRecord, setLastRecord] = useState<EncryptedRecord | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [backupSettings, setBackupSettings] = useState<DailyBackupSettings>(loadDailyBackupSettings);
-  const [backupMessage, setBackupMessage] = useState('');
-  const [dailyBackupPending, setDailyBackupPending] = useState(() => { const settings = loadDailyBackupSettings(); return settings.enabled && settings.lastSnapshotDate === localDate() && settings.lastExportRequestedAt.slice(0, 10) !== localDate(); });
-  const snapshotRunning = useRef(false);
-  const dataRef = useRef(data);
-  dataRef.current = data;
-  const passwordRef = useRef(password);
-  passwordRef.current = password;
-
-  const writeQueue = useRef<Promise<void>>(Promise.resolve());
-  const [generation, setGeneration] = useState(0);
-  const [revision, setRevision] = useState(0);
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    let active = true;
-    readVault().then((stored) => { if (!active) return; setHasVault(!!stored); setHasLegacy(!!localStorage.getItem(STORE_KEY)); setInitializing(false); }).catch((e) => { if (!active) return; setError(String(e)); setInitializing(false); });
-    return () => { active = false; };
-  }, []);
-  const unlock = async (entered: string) => {
-    setError('');
-    try {
-      const stored = await readVault();
-      if (!stored) throw new Error('There is no encrypted vault yet. Create one below.');
-      const restored = await decryptWorkspace<WorkspaceData>(stored, entered);
-      if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Vault contains an invalid workspace.');
-      setEnabled(false); setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setPassword(entered); setHasVault(true);
-      setSavedAt(stored.updatedAt); setLastRecord(stored); setGeneration((n) => n + 1);
-      // The saved vault is authoritative. Never restore old plaintext over it.
-      localStorage.removeItem(STORE_KEY);
-      setHasLegacy(false);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  const [password,setPassword]=useState<string|null>(null);
+  const [initializing,setInitializing]=useState(true);
+  const [hasVault,setHasVault]=useState(false);
+  const [hasLegacy,setHasLegacy]=useState(false);
+  const [authorityKind,setAuthorityKind]=useState<'legacy'|'journal'|'conflict'>('legacy');
+  const [error,setError]=useState('');
+  const [savedAt,setSavedAt]=useState('');
+  const [lastRecord,setLastRecord]=useState<EncryptedRecord|null>(null);
+  const [saving,setSaving]=useState(false);
+  const [generation,setGeneration]=useState(0);
+  const [backupSettings,setBackupSettings]=useState<DailyBackupSettings>(loadDailyBackupSettings);
+  const [backupMessage,setBackupMessage]=useState('');
+  const [dailyBackupPending,setDailyBackupPending]=useState(()=>{const settings=loadDailyBackupSettings();return settings.enabled&&settings.lastSnapshotDate===localDate()&&settings.lastExportRequestedAt.slice(0,10)!==localDate();});
+  const [recoveryRecord,setRecoveryRecord]=useState<EncryptedRecord|null>(null);
+  const sessionRef=useRef<WorkspaceSession|null>(null);
+  const dataRef=useRef(data);dataRef.current=data;
+  const savedData=useRef<WorkspaceData|null>(null);
+  const prepared=useRef<{record:EncryptedRecord;data:WorkspaceData}|null>(null);
+  const exportedRecovery=useRef<WorkspaceData|null>(null);
+  const writeQueue=useRef<Promise<void>>(Promise.resolve());
+  const pending=useRef(0);
+  const transition=useRef(false);
+  const snapshotRunning=useRef(false);
+  function install(session:WorkspaceSession,entered:string){
+    const restored=session.initial as unknown as WorkspaceData;
+    const next={...defaultData,...restored,personalTasks:normalizePersonalTasks(restored.personalTasks)};
+    sessionRef.current?.close();sessionRef.current=session;
+    savedData.current=next;dataRef.current=next;
+    const legacy=session.legacyRecord();
+    prepared.current=legacy?{record:legacy,data:next}:null;exportedRecovery.current=null;
+    setRestoredData(next);setPassword(entered);setHasVault(true);setHasLegacy(false);
+    setSavedAt(session.savedAt);setLastRecord(legacy);setAuthorityKind(session.kind);
+    setRecoveryRecord(null);setGeneration(n=>n+1);setError('');
+    localStorage.removeItem(STORE_KEY);
+  }
+  function queue<T>(session:WorkspaceSession,operation:()=>Promise<T>):Promise<T>{
+    pending.current++;setSaving(true);
+    const task=writeQueue.current.then(()=>{
+      if(sessionRef.current!==session)throw Error('Workspace session changed.');
+      return operation();
+    });
+    writeQueue.current=task.then(()=>{},()=>{});
+    return task.finally(()=>{pending.current--;setSaving(pending.current>0);});
+  }
+  async function saveCurrent(session:WorkspaceSession){
+    if(sessionRef.current!==session)throw Error('Workspace session changed.');
+    const snapshot=dataRef.current;
+    if(savedData.current===snapshot)return;
+    const result=await session.save(snapshot);
+    if(sessionRef.current!==session)return;
+    savedData.current=snapshot;
+    prepared.current=result.record?{record:result.record,data:snapshot}:null;
+    setSavedAt(result.savedAt);setLastRecord(result.record);setError('');
+  }
+  useEffect(()=>{
+    let active=true;
+    readWorkspaceAuthority().then(state=>{
+      if(!active)return;
+      setAuthorityKind(state.kind);setHasVault(state.kind!=='legacy'||!!state.record);
+      setHasLegacy(!!localStorage.getItem(STORE_KEY));setInitializing(false);
+    }).catch(e=>{if(active){setHasVault(true);setError(e instanceof Error?e.message:String(e));setInitializing(false);}});
+    return ()=>{active=false;};
+  },[]);
+  const unlock=async(entered:string)=>{
+    if(transition.current)return;
+    transition.current=true;setError('');
+    try{install(await openWorkspaceSession(entered),entered);}
+    catch(e){setError(e instanceof Error?e.message:String(e));
+      try{setAuthorityKind((await readWorkspaceAuthority()).kind);}catch{/* Preserve damaged storage. */}
+    }finally{transition.current=false;}
   };
-  const create = async (entered: string) => {
-    if (entered.length < 12) { setError('Choose a password of at least 12 characters.'); return; }
-    setError('');
-    try {
-      if (await readVault()) throw new Error('An existing vault must be unlocked or imported, not overwritten.');
-      const initial = readLegacyWorkspace();
-      const record = await encryptWorkspace(initial, entered);
-      await writeVault(record);
-      setEnabled(false); setRestoredData(initial); setPassword(entered); setHasVault(true);
-      setSavedAt(record.updatedAt); setLastRecord(record); setGeneration((n) => n + 1);
-      localStorage.removeItem(STORE_KEY); setHasLegacy(false);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  const create=async(entered:string)=>{
+    if(entered.length<12){setError('Choose a password of at least 12 characters.');return;}
+    if(transition.current)return;
+    transition.current=true;setError('');
+    try{
+      const state=await readWorkspaceAuthority();
+      if(state.kind!=='legacy'||state.record)throw Error('An existing vault must be unlocked or imported, not overwritten.');
+      const record=await encryptWorkspace(encodeWorkspaceMoney(readLegacyWorkspace() as unknown as Record<string,unknown>),entered);
+      await writeVaultIfCurrent(null,record);install(await openWorkspaceSession(entered),entered);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
   };
-  const lock = () => { setEnabled(false); setPassword(null); setRestoredData(defaultData); setGeneration((n) => n + 1); setRevision(0); };
-  // Debounced, serialized saves. The active generation is invalidated on lock/unlock.
-  useEffect(() => {
-    if (!enabled || !password) return;
-    let cancelled = false;
+  const lock=()=>{
+    if(transition.current||pending.current){setBackupMessage('Wait for encrypted storage operations before locking.');return;}
+    if(savedData.current!==dataRef.current){
+      if(exportedRecovery.current!==dataRef.current){setBackupMessage('Unsaved changes remain. Export a recovery backup before locking.');return;}
+      if(!window.confirm('The current edits were exported as a recovery file but are not committed to the active vault. Verify the file exists before locking. Lock now?'))return;
+    }
+    const session=sessionRef.current;sessionRef.current=null;session?.close();
+    prepared.current=null;exportedRecovery.current=null;savedData.current=null;setPassword(null);setRestoredData(defaultData);
+    setLastRecord(null);setSavedAt('');setRecoveryRecord(null);setGeneration(n=>n+1);
+  };
+  // Every mutation enters the serial queue BEFORE encryption, never after.
+  // A queued job reads the latest workspace, so a stale daily snapshot cannot
+  // overwrite a more recent autosave.
+  useEffect(()=>{
+    const session=sessionRef.current;
+    if(!password||!session||savedData.current===data)return;
     setSaving(true);
-    const t = window.setTimeout(async () => {
-      try {
-        const record = await encryptWorkspace(data, password);
-        if (cancelled) return;
-        // Serialize IndexedDB commits so an older auto-save cannot land after a newer one.
-        const next = writeQueue.current.catch(() => {}).then(async () => {
-          if (cancelled) return;
-          await writeVault(record);
-        });
-        writeQueue.current = next;
-        await next;
-        if (!cancelled) { setSavedAt(record.updatedAt); setLastRecord(record); setError(''); }
-      } catch (e) { if (!cancelled) setError(`Auto-save failed: ${e instanceof Error ? e.message : String(e)}. Export a backup.`); }
-      finally { if (!cancelled) setSaving(false); }
-    }, 350);
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [data, password, enabled, generation, revision]);
-  // Enables saving only after the restored workspace has rendered, so default data
-  // can never overwrite an existing encrypted vault before unlock.
-  useEffect(() => { if (password) setEnabled(true); }, [password, generation]);
-  const setSchedule = (next: DailyBackupSettings) => {
-    setBackupSettings(next); persistDailyBackupSettings(next);
-    setDailyBackupPending(next.enabled && next.lastSnapshotDate === localDate() && next.lastExportRequestedAt.slice(0, 10) !== localDate());
-    setBackupMessage(next.enabled ? `Daily encrypted snapshots scheduled for ${next.time} (while the app is open).` : 'Daily snapshots disabled.');
+    const timer=window.setTimeout(()=>{
+      void queue(session,()=>saveCurrent(session)).catch(e=>{
+        if(sessionRef.current===session)setError('Auto-save failed: '+(e instanceof Error?e.message:String(e))+'. Export a recovery backup.');
+      });
+    },350);
+    return ()=>window.clearTimeout(timer);
+  },[data,password,generation]);
+  const activateJournal=async()=>{
+    const session=sessionRef.current;
+    if(!password||!session||session.kind!=='legacy'||transition.current)return;
+    if(!window.confirm('Activate CompactVault for this workspace? Export your encrypted backup first and close older Compass tabs. The original encrypted record is retained. Older app versions cannot unlock this new journal.'))return;
+    transition.current=true;setError('');setBackupMessage('Verifying an independent encrypted journal before activation…');
+    try{
+      await queue(session,async()=>{
+        await saveCurrent(session);
+        const expected=session.legacyRecord();
+        if(!expected)throw Error('No committed legacy workspace.');
+        const next=await activateWorkspaceJournal(expected,password);
+        // Keep the current UI data: edits made during the migration will be
+        // saved into the new session, never discarded by rehydration.
+        sessionRef.current=next;session.close();prepared.current=null;
+        setAuthorityKind('journal');setSavedAt(next.savedAt);setLastRecord(null);
+        setGeneration(n=>n+1);setBackupMessage('CompactVault active. Original encrypted rollback retained. Prepare a fresh compatible backup before exporting.');
+      });
+    }catch(e){
+      setError('CompactVault activation failed: '+(e instanceof Error?e.message:String(e))+'. Preserve both stores and reopen if necessary.');
+      try{setAuthorityKind((await readWorkspaceAuthority()).kind);}catch{/* Preserve damaged storage. */}
+    }finally{transition.current=false;}
   };
-  // Daily scheduler only runs while the PWA is open AND unlocked. Browser background
-  // execution and silent writes to iOS Files are not supported.
-  useEffect(() => {
-    if (!password) return;
-    let disposed = false;
-    const check = async () => {
-      const settings = loadDailyBackupSettings();
-      if (!backupDue(settings) || snapshotRunning.current || !passwordRef.current) return;
-      snapshotRunning.current = true;
-      try {
-        const snapshot = dataRef.current;
-        const record = await encryptWorkspace(snapshot, passwordRef.current);
-        if (disposed) return;
-        // Run behind pending auto-saves and serialize against future saves.
-        const operation = writeQueue.current.catch(() => {}).then(async () => {
-          if (disposed) return;
-          await writeVault(record);
-          await storeDailySnapshot(record, localDate());
+  const setSchedule=(next:DailyBackupSettings)=>{
+    setBackupSettings(next);persistDailyBackupSettings(next);
+    setDailyBackupPending(next.enabled&&next.lastSnapshotDate===localDate()&&next.lastExportRequestedAt.slice(0,10)!==localDate());
+    setBackupMessage(next.enabled?'Daily encrypted snapshots scheduled for '+next.time+' (while the app is open).':'Daily snapshots disabled.');
+  };
+  useEffect(()=>{
+    const session=sessionRef.current;
+    if(!password||!session)return;
+    let disposed=false;
+    const check=async()=>{
+      const settings=loadDailyBackupSettings();
+      if(disposed||transition.current||!backupDue(settings)||snapshotRunning.current||sessionRef.current!==session)return;
+      snapshotRunning.current=true;
+      try{
+        await queue(session,async()=>{
+          if(disposed)return;
+          await saveCurrent(session);
+          const snapshot=savedData.current;
+          if(!snapshot)throw Error('No committed workspace.');
+          const record=await session.prepareBackup();
+          await storeDailySnapshot(record,localDate());
+          if(disposed||sessionRef.current!==session)return;
+          if(dataRef.current===snapshot&&savedData.current===snapshot){
+            prepared.current={record,data:snapshot};setLastRecord(record);
+          }
+          const updated={...settings,lastSnapshotDate:localDate()};
+          persistDailyBackupSettings(updated);setBackupSettings(updated);setDailyBackupPending(true);
+          setBackupMessage('Daily encrypted backup prepared locally. Tap Export to save it to Files.');
         });
-        writeQueue.current = operation;
-        await operation;
-        if (disposed) return;
-        if (disposed) return;
-        const updated = { ...settings, lastSnapshotDate: localDate() };
-        persistDailyBackupSettings(updated); setBackupSettings(updated);
-        setDailyBackupPending(true);
-        setBackupMessage('Daily encrypted backup prepared locally. Tap Save to Files to export it.');
-        setSavedAt(record.updatedAt); setLastRecord(record);
-      } catch (e) {
-        if (!disposed) setError(`Scheduled backup failed: ${e instanceof Error ? e.message : String(e)}`);
-      } finally { snapshotRunning.current = false; }
+      }catch(e){if(!disposed&&sessionRef.current===session)setError('Scheduled backup failed: '+(e instanceof Error?e.message:String(e)));}
+      finally{snapshotRunning.current=false;}
     };
-    void check();
-    const interval = window.setInterval(() => { void check(); }, 60_000);
-    const onVisibility = () => { if (document.visibilityState === 'visible') void check(); };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => { disposed = true; window.clearInterval(interval); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [password, backupSettings.enabled, backupSettings.time]);
-  const exportBackup = async (): Promise<boolean> => {
-    if (!password || !lastRecord) return false;
-    if (saving) { setBackupMessage('Please wait for the encrypted auto-save to finish before exporting.'); return false; }
-    try {
-      // Safari's navigator.share requires direct user activation. Call it before
-      // any await, using the already-encrypted latest saved record.
-      const result = await shareVaultToFiles(lastRecord);
-      if (result === 'cancelled') { setBackupMessage('Export cancelled. The encrypted vault remains stored on this device.'); return false; }
-      setBackupMessage(result === 'shared' ? 'Share sheet completed. Verify the backup exists in the Files app.' : 'Encrypted backup downloaded; save it to Files if prompted.');
-      const updated = { ...backupSettings, lastExportRequestedAt: new Date().toISOString() };
-      persistDailyBackupSettings(updated); setBackupSettings(updated);
-      setDailyBackupPending(false);
+    void check();const interval=window.setInterval(()=>{void check();},60000);
+    const onVisibility=()=>{if(document.visibilityState==='visible')void check();};
+    document.addEventListener('visibilitychange',onVisibility);
+    return ()=>{disposed=true;window.clearInterval(interval);document.removeEventListener('visibilitychange',onVisibility);};
+  },[password,backupSettings.enabled,backupSettings.time,generation]);
+  const exportBackup=async():Promise<boolean>=>{
+    const session=sessionRef.current;
+    if(!password||!session||transition.current||pending.current){
+      setBackupMessage('Please wait for the encrypted operation to finish before exporting.');return false;
+    }
+    try{
+      const ready=prepared.current;
+      if(!ready||ready.data!==dataRef.current){
+        await queue(session,async()=>{
+          let record:EncryptedRecord,snapshot:WorkspaceData;
+          try{
+            await saveCurrent(session);snapshot=savedData.current!;
+            if(!snapshot)throw Error('No committed workspace.');
+            record=await session.prepareBackup();
+          }catch{
+            // Explicit recovery export of unsaved edits. Does not mark them
+            // committed and does not overwrite either authoritative store.
+            snapshot=dataRef.current;record=await encryptWorkspace(snapshot,password);
+            setError('The authoritative save could not be verified. This prepared file is a recovery copy of the current on-screen data.');
+          }
+          prepared.current={record,data:snapshot};setLastRecord(record);
+          setBackupMessage('Encrypted backup prepared. Tap Export again to open the iPhone share sheet or download.');
+        });
+        return false;
+      }
+      // Share immediately from user activation; no preceding asynchronous read.
+      const result=await shareVaultToFiles(ready.record);
+      if(result==='cancelled'){setBackupMessage('Export cancelled. The encrypted vault remains stored on this device.');return false;}
+      if(ready.data!==savedData.current)exportedRecovery.current=ready.data;
+      setBackupMessage(result==='shared'?'Share sheet completed. Verify the backup exists in Files.':'Encrypted backup downloaded; save it to Files if prompted.');
+      const updated={...backupSettings,lastExportRequestedAt:new Date().toISOString()};
+      persistDailyBackupSettings(updated);setBackupSettings(updated);setDailyBackupPending(false);
       return true;
-    } catch (e) { setError(`Export failed: ${e instanceof Error ? e.message : String(e)}`); return false; }
+    }catch(e){setError('Export failed: '+(e instanceof Error?e.message:String(e)));return false;}
   };
-  const importBackup = async (file: File, entered: string) => {
-    setError('');
-    try {
-      if (await readVault() && !window.confirm('Replace the existing local vault with this backup? Export your current vault first.')) return;
-      if (file.size > 30 * 1024 * 1024) throw new Error('This backup exceeds the 30 MB import limit.');
-      const incoming: unknown = JSON.parse(await file.text()); validateRecord(incoming);
-      const restored = await decryptWorkspace<WorkspaceData>(incoming, entered);
-      if (!restored || !Array.isArray(restored.drafts) || !Array.isArray(restored.accounts) || !Array.isArray(restored.queue)) throw new Error('Backup is not a Market Compass workspace.');
-      setEnabled(false);
-      await writeVault(incoming);
-      setRestoredData({ ...defaultData, ...restored, personalTasks: normalizePersonalTasks(restored.personalTasks) }); setHasVault(true); setPassword(entered);
-      setSavedAt(incoming.updatedAt); setLastRecord(incoming); setGeneration((n) => n + 1);
-      localStorage.removeItem(STORE_KEY); setHasLegacy(false);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  const importBackup=async(file:File,entered:string)=>{
+    if(transition.current||sessionRef.current)return;
+    transition.current=true;setError('');
+    try{
+      const expected=await readWorkspaceAuthority();
+      if((expected.kind!=='legacy'||expected.record)&&!window.confirm('Replace the active workspace with this backup? Previous encrypted records and journal recovery references will be retained. Export both versions first.'))return;
+      if(file.size>30*1024*1024)throw Error('This backup exceeds the 30 MB import limit.');
+      const incoming:unknown=JSON.parse(await file.text());validateRecord(incoming);
+      const restored=await decryptWorkspace<WorkspaceData>(incoming,entered);
+      if(!restored||!Array.isArray(restored.drafts)||!Array.isArray(restored.accounts)||!Array.isArray(restored.queue))throw Error('Backup is not a Market Compass workspace.');
+      decodeWorkspaceMoney(restored as unknown as Record<string,unknown>);
+      await restoreWorkspaceAuthority(expected,incoming);
+      install(await openWorkspaceSession(entered),entered);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{transition.current=false;}
   };
-  return { data, setData, password, initializing, hasVault, hasLegacy, error, savedAt, saving, compressionInfo: compressionSummary(lastRecord), backupSettings, setSchedule, backupMessage, dailyBackupPending, unlock, create, lock, exportBackup, importBackup };
+  const prepareRecovery=async(entered:string,which:'journal'|'conflicting-legacy'|'original-legacy')=>{
+    setError('');setRecoveryRecord(null);
+    try{setRecoveryRecord(await prepareAuthorityRecovery(await readWorkspaceAuthority(),entered,which));}
+    catch(e){setError(e instanceof Error?e.message:String(e));}
+  };
+  const exportRecovery=async()=>{
+    if(!recoveryRecord)return;
+    try{const result=await shareVaultToFiles(recoveryRecord);setBackupMessage(result==='cancelled'?'Recovery export cancelled.':'Recovery copy exported. Verify it in Files.');}
+    catch(e){setError('Recovery export failed: '+(e instanceof Error?e.message:String(e)));}
+  };
+  return {data,setData,password,initializing,hasVault,hasLegacy,error,savedAt,saving,authorityKind,compressionInfo:authorityKind==='journal'?'Incremental encrypted CompactVault journal. Compatible full backups are prepared on demand.':compressionSummary(lastRecord),backupSettings,setSchedule,backupMessage,dailyBackupPending,unlock,create,lock,exportBackup,importBackup,activateJournal,recoveryRecord,prepareRecovery,exportRecovery};
 }
 
 function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
@@ -310,6 +382,15 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
             className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-[13px] font-bold text-primary-foreground disabled:opacity-40">
             <ShieldCheck size={17}/>{busy ? 'Opening…' : vault.hasVault ? 'Unlock Market Compass' : 'Create encrypted workspace'}
           </button>
+          {vault.authorityKind!=='legacy'&&<details className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-3 text-[12px]">
+            <summary className="cursor-pointer font-semibold">Recover preserved CompactVault records</summary>
+            <p className="mt-2 leading-5 text-muted-foreground">Enter the password above. Prepare and export the selected encrypted copy before restoring. No recovery action changes the active vault.</p>
+            <button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'journal'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare journal recovery</button>
+            <button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'original-legacy'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare original pre-migration backup</button>
+            {vault.authorityKind==='conflict'&&<button type="button" disabled={busy||!entered} onClick={()=>void run(()=>vault.prepareRecovery(entered,'conflicting-legacy'))} className="mt-2 min-h-11 rounded-xl border border-border px-3">Prepare conflicting legacy recovery</button>}
+            {vault.recoveryRecord&&<button type="button" disabled={busy} onClick={()=>void run(vault.exportRecovery)} className="mt-2 min-h-11 rounded-xl bg-primary px-3 text-primary-foreground">Export prepared recovery</button>}
+            {vault.backupMessage&&<p role="status" className="mt-2">{vault.backupMessage}</p>}
+          </details>}
           <details className="mt-4 rounded-xl border border-border bg-muted/30 px-3 py-3 text-[12px]">
             <summary className="cursor-pointer font-semibold">Restore from encrypted backup</summary>
             <p className="mt-2 leading-5 text-muted-foreground">Enter the backup password above. Restoring replaces the saved vault on this device.</p>
@@ -465,8 +546,8 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
     const el = document.getElementById('mc-backup-controls') as HTMLDetailsElement | null;
     if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   };
-  return <div className="min-h-[100dvh] bg-background text-foreground lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
-    <aside className="hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-[100dvh] lg:flex-col" aria-label="Desktop navigation">
+  return <div className={'min-h-[100dvh] bg-background text-foreground '+(path==='/assistant'?'mc-fullscreen-chat-shell':'lg:grid lg:grid-cols-[248px_minmax(0,1fr)]')}>
+    <aside className={'hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:h-[100dvh] lg:flex-col '+(path==='/assistant'?'':'lg:flex')} aria-label="Desktop navigation">
       <div className="flex h-full w-full flex-col border-r border-sidebar-border px-5 py-6">
         <Link href="/" className="flex items-center gap-3">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-sidebar-primary text-sidebar-primary-foreground"><Compass size={21} strokeWidth={1.8}/></span>
@@ -515,7 +596,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
       </IonHeader>
       )}
       {path==='/assistant'&&<div aria-hidden="true" className="fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top,0px)] bg-[#0b1620] lg:hidden"/>}
-      <header className="sticky top-0 z-20 hidden h-[65px] items-center justify-between border-b border-border/80 bg-background/95 px-10 backdrop-blur lg:flex">
+      <header className={'sticky top-0 z-20 hidden h-[65px] items-center justify-between border-b border-border/80 bg-background/95 px-10 backdrop-blur '+(path==='/assistant'?'':'lg:flex')}>
         <div className="text-[11px] uppercase tracking-[.16em] text-muted-foreground">{isFinanceEdition()?'Financial advisor & markets':'Personal AI + finances'}</div>
         <div className="flex items-center gap-4">
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-[hsl(158,31%,42%)]' : 'bg-amber-500'}`}/>{online ? 'Connected' : 'Offline'} · Local vault</div>
@@ -544,7 +625,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
             </div>
           </section>
         </div>,document.body)}
-      <div className={'mc-mobile-content min-w-0 '+(path==='/assistant'?'mc-assistant-page w-full px-0 pt-0 lg:mx-auto lg:max-w-[1440px] lg:px-11 lg:pt-4':'mx-auto max-w-[1440px] px-4 pt-4 sm:px-7 lg:px-11 lg:pb-16 lg:pt-9')}>{children}</div>
+      <div className={'mc-mobile-content min-w-0 '+(path==='/assistant'?'mc-assistant-page w-full px-0 pt-0':'mx-auto max-w-[1440px] px-4 pt-4 sm:px-7 lg:px-11 lg:pb-16 lg:pt-9')}>{children}</div>
     </main>
     <IonFooter className="mc-ionic-footer lg:hidden">
       <nav aria-label="Mobile app tabs" className="mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 lg:hidden">
@@ -1536,7 +1617,13 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
         <p className="text-[11px] leading-5 text-muted-foreground">Daily snapshots are prepared only when the app is unlocked and open. iPhone exports require your tap and Save to Files. Closing the app pauses scheduling.</p>
         {settings.lastSnapshotDate && <p className="text-[11px] text-muted-foreground">Last daily snapshot: {settings.lastSnapshotDate}</p>}
       </div>}
-      {!isFinanceEdition()&&vault.password&&<Suspense fallback={<p role="status" className="text-xs">Loading CompactVault tools…</p>}><CompactVaultMigrationControl password={vault.password} saving={vault.saving}/></Suspense>}
+      {vault.authorityKind==='legacy'&&vault.password&&<>
+        <Suspense fallback={<p role="status" className="text-xs">Loading CompactVault tools…</p>}><CompactVaultMigrationControl password={vault.password} saving={vault.saving}/></Suspense>
+        <button type="button" disabled={vault.saving||!vault.savedAt} onClick={()=>void vault.activateJournal()} className="min-h-11 w-full rounded-xl border border-primary bg-background px-3 text-[12px] font-semibold disabled:opacity-40">Activate incremental CompactVault</button>
+        <p className="text-[11px] leading-5 text-muted-foreground">Optional local migration. Export a backup and close older Compass tabs first. The original encrypted record is retained for recovery.</p>
+      </>}
+      {vault.authorityKind==='journal'&&<p role="status" className="text-[12px] font-semibold text-primary">Incremental CompactVault active. Prepare an encrypted backup, then tap Export again if requested.</p>}
+      {vault.authorityKind==='conflict'&&<p role="alert" className="text-[12px] text-destructive">Vault versions conflict. Preserve both copies and reopen for recovery.</p>}
       {vault.dailyBackupPending && <p role="status" className="text-[12px] font-semibold text-primary">An encrypted backup is ready. Tap Export and save it to Files.</p>}
       {vault.backupMessage && <p role="status" className="text-[12px] text-muted-foreground">{vault.backupMessage}</p>}
       {vault.error && <p role="alert" className="text-[12px] text-destructive">{vault.error}</p>}

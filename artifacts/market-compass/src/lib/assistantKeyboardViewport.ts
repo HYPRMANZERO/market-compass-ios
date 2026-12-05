@@ -15,11 +15,13 @@ export function isChatKeyboardVisible(
     restingViewportHeight-visibleViewportHeight>=140;
 }
 
-/** Blur may precede the keyboard's closing animation. Retain the open
- * layout until the viewport has substantially recovered. */
-export function chatKeyboardPhase(focused:boolean,wasOpen:boolean,baseline:number,height:number):boolean {
+/** The native iOS accessory strip can remain during the final keyboard
+ * dismissal frames. Do not restore the resting dock at the old 100px
+ * threshold: a 44-64px residual strip is not a recovered viewport. */
+export function chatKeyboardPhase(focused:boolean,wasOpen:boolean,baseline:number,height:number,residualSettled=false):boolean {
   if(!Number.isFinite(baseline)||!Number.isFinite(height)||height<=0)return false;
-  return wasOpen?baseline-height>=100:isChatKeyboardVisible(focused,baseline,height);
+  const deficit=baseline-height;
+  return wasOpen?deficit>12&&!(residualSettled&&deficit<=80):isChatKeyboardVisible(focused,baseline,height);
 }
 
 export function shouldBlockChatTouchScroll(
@@ -75,7 +77,9 @@ export function installAssistantKeyboardViewport():()=>void {
   // The AI screen is a viewport-bound application surface, not a long page.
   // Scope the lock to this route; other pages still scroll normally.
   root.classList.add('mc-assistant-route');
-  let baseline=Math.max(window.innerHeight,visual?.height??window.innerHeight);
+  // Capture the actual pre-focus visible height, not the sometimes taller
+  // WebKit layout viewport. This is the same physical screen as other tabs.
+  let baseline=Math.round(visual?.height??window.innerHeight);
   let baselineWidth=Math.round(visual?.width??window.innerWidth);
   let focused=document.activeElement instanceof Element &&
     document.activeElement.matches('textarea.mc-composer-input');
@@ -83,11 +87,15 @@ export function installAssistantKeyboardViewport():()=>void {
   let restoreTimer=0;
   let wasKeyboardOpen=false;
   let recoveringUntil=0;
+  let residualSince:number|null=null;
+  let residualTimer=0;
+  let restoreRestingBottom=false;
+  let baselineBottom=baseline+Math.max(0,visual?.offsetTop??0);
   const settleTimers=new Set<number>();
   const settle=()=>{
     // WebKit may dispatch the focus event before the keyboard has finished
     // resizing the visual viewport, especially in an installed Home Screen PWA.
-    for(const delay of [80,240,480,750]){
+    for(const delay of [80,240,480,750,1100,1500]){
       const timer=window.setTimeout(()=>{settleTimers.delete(timer);schedule();},delay);
       settleTimers.add(timer);
     }
@@ -102,17 +110,39 @@ export function installAssistantKeyboardViewport():()=>void {
     // during a transient blur. Recalibrate after viewport recovery or rotation.
     const width=Math.round(visual?.width??window.innerWidth);
     const rotated=Math.abs(width-baselineWidth)>80;
-    if(rotated&&!focused){
-      baseline=Math.max(window.innerHeight,height);
+    if(rotated&&!focused&&!wasKeyboardOpen){
+      baseline=height;
       baselineWidth=width;
-      wasKeyboardOpen=false;
+      baselineBottom=height+top;
+      restoreRestingBottom=false;
       recoveringUntil=0;
-    }else if(!focused&&!wasKeyboardOpen&&Date.now()>=recoveringUntil&&height>=baseline-80){
-      // Do not shrink the known resting height during iOS's close animation.
-      baseline=Math.max(baseline,window.innerHeight,height);
+    }else if(!focused&&!wasKeyboardOpen&&Date.now()>=recoveringUntil&&height>=baseline-12){
+      // Never adopt the accessory bar's residual height as a new baseline.
+      baseline=Math.max(baseline,height);
+      baselineBottom=height+top;
       baselineWidth=width;
     }
-    const keyboardOpen=chatKeyboardPhase(focused,wasKeyboardOpen,baseline,height);
+    const deficit=baseline-height;
+    // Distinguish normal animation from a stale accessory-only viewport.
+    // Only use the timeout when the layout viewport itself has recovered;
+    // never infer dismissal for a substantially open keyboard.
+    const residual=wasKeyboardOpen&&deficit>12&&deficit<=80&&window.innerHeight>=baseline-12;
+    if(residual){
+      if(residualSince===null){
+        residualSince=Date.now();
+        residualTimer=window.setTimeout(schedule,1000);
+      }
+    }else{
+      residualSince=null;window.clearTimeout(residualTimer);
+    }
+    const residualSettled=residualSince!==null&&Date.now()-residualSince>=1000;
+    const keyboardOpen=chatKeyboardPhase(focused,wasKeyboardOpen,baseline,height,residualSettled);
+    if(keyboardOpen)restoreRestingBottom=false;
+    if(wasKeyboardOpen&&!keyboardOpen)restoreRestingBottom=residualSettled;
+    if(deficit<=12)restoreRestingBottom=false;
+    const restingBottom=restoreRestingBottom&&deficit<=80&&deficit>12
+      ?Math.min(window.innerHeight,Math.max(top+height,baselineBottom))
+      :top+height;
     if(wasKeyboardOpen&&!keyboardOpen){
       recoveringUntil=Date.now()+800;
       root.style.removeProperty('--mc-chat-dock-top');
@@ -127,7 +157,7 @@ export function installAssistantKeyboardViewport():()=>void {
       // BELOW the visible screen in standalone iOS Safari.
       const nav=document.querySelector<HTMLElement>('.mc-mobile-tabbar');
       const geometry=assistantRestingViewportGeometry(
-        window.innerHeight,height,top,nav?.getBoundingClientRect().height??100
+        window.innerHeight,restingBottom-top,top,nav?.getBoundingClientRect().height??100
       );
       root.style.setProperty('--mc-chat-resting-visible-bottom',geometry.visibleBottom+'px');
       root.style.setProperty('--mc-chat-resting-bottom-inset',geometry.bottomInset+'px');
@@ -135,11 +165,21 @@ export function installAssistantKeyboardViewport():()=>void {
       // The fixed dock already follows the browser's viewport. Measure its actual
       // top relative to the page instead of subtracting a second viewport inset.
       const page=document.querySelector<HTMLElement>('.mc-mobile-content.mc-assistant-page');
+      // Set the resting dock offset from its ACTUAL bottom, not the
+      // accessory-bar height or layout-minus-visual height. First clear any
+      // previous correction: fixed positioning may already be correct.
+      root.style.removeProperty('--mc-chat-dock-bottom-adjust');
+      const navRect=nav?.getBoundingClientRect();
+      if(navRect&&navRect.height>0&&window.innerWidth<1024){
+        const delta=Math.round(navRect.bottom-restingBottom);
+        if(Math.abs(delta)>2&&Math.abs(delta)<=200)
+          root.style.setProperty('--mc-chat-dock-bottom-adjust',delta+'px');
+      }
       const dockTop=nav?.getBoundingClientRect().top;
       const pageTop=page?.getBoundingClientRect().top;
       if(dockTop!==undefined&&pageTop!==undefined&&dockTop>pageTop){
         root.style.setProperty('--mc-chat-dock-top',Math.round(dockTop-pageTop)+'px');
-      }
+      }else root.style.removeProperty('--mc-chat-dock-top');
     }
     if(wasKeyboardOpen&&!keyboardOpen){
       // Closing via the keyboard's Done button may preserve input focus.
@@ -150,7 +190,7 @@ export function installAssistantKeyboardViewport():()=>void {
       },240);
     }
     wasKeyboardOpen=keyboardOpen;
-    if(focused||keyboardOpen){
+    if(keyboardOpen){
       root.style.setProperty('--mc-chat-visible-height',height+'px');
       root.style.setProperty('--mc-chat-visible-top',top+'px');
       root.style.setProperty('--mc-chat-visible-page-top',chatSurfaceVisibleTop(top,pageTop)+'px');
@@ -216,6 +256,7 @@ export function installAssistantKeyboardViewport():()=>void {
   return ()=>{
     if(frame)window.cancelAnimationFrame(frame);
     window.clearTimeout(restoreTimer);
+    window.clearTimeout(residualTimer);
     for(const timer of settleTimers)window.clearTimeout(timer);
     settleTimers.clear();
     document.removeEventListener('touchstart',onTouchStart);
@@ -235,5 +276,6 @@ export function installAssistantKeyboardViewport():()=>void {
     root.style.removeProperty('--mc-chat-resting-bottom-inset');
     root.style.removeProperty('--mc-chat-tabbar-height');
     root.style.removeProperty('--mc-chat-dock-top');
+    root.style.removeProperty('--mc-chat-dock-bottom-adjust');
   };
 }
