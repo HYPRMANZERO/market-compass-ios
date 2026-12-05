@@ -111,3 +111,11 @@ test('the browser will not silently replay a failed remote agent POST to another
   const client=readFileSync(new URL('../artifacts/market-compass/src/lib/personalTailnetFailover.ts',import.meta.url),'utf8');
   assert.doesNotMatch(client,/\/api\/personal\/agent\/run/);
 });
+test('only a valid Personal session that unambiguously advertises streaming opts in',async()=>{
+  for(const [advertised,expected] of [[true,true],[false,false],['true',false],[undefined,false]]){
+    const session=await acquirePersonalTailnetSession(HOST,async()=>({
+      ok:true,json:async()=>({...valid,agentStreamEnabled:advertised})
+    }));
+    assert.equal(session.agentStreamEnabled,expected);
+  }
+});
