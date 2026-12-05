@@ -35,10 +35,14 @@ const sorted = publicFiles.map(p => './' + relative(root, p).split(sep).join('/'
 // change without changing its filename.
 const digest=createHash('sha256');
 for(const name of sorted){digest.update(name+'\0');digest.update(createHash('sha256').update(await readFile(join(root,name))).digest());}
-const id=digest.digest('hex').slice(0,16);
 let source = await readFile(sw, 'utf8');
+const manifest = JSON.parse(await readFile(join(root,'manifest.webmanifest'),'utf8'));
+const policy = manifest.name === 'Compass Personal' ? 'offline-first' : 'network-first';
+// Include worker logic and navigation policy in the cache identity.
+digest.update(source).update(policy);
+const id=digest.digest('hex').slice(0,16);
 if (!source.includes('__PRECACHE_JSON__') || !source.includes('__BUILD_ID__')) throw Error('Service worker placeholders missing.');
-source = source.replace('__PRECACHE_JSON__', JSON.stringify(sorted)).replaceAll('__BUILD_ID__', id);
+source = source.replace('__PRECACHE_JSON__', JSON.stringify(sorted)).replaceAll('__BUILD_ID__', id).replace('__NAVIGATION_POLICY__', policy);
 await writeFile(sw, source);
 const total = await Promise.all(publicFiles.map(async p => (await stat(p)).size));
 console.log(`Offline app shell ready: ${sorted.length} files, ${total.reduce((a,b)=>a+b,0)} bytes; version ${id}`);
