@@ -289,7 +289,7 @@ export default function LocalFinanceFiles({documents,onAdd,onRemove,
         <h3 className="text-[14px] font-bold">Saved documents</h3>
         <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Open a document to review its extracted information and add approved rows to your Spend ledger.</p>
       </div>
-      <PagedRows items={safe} pageSize={10} label="saved documents" render={document=><details key={document.id} open={openedDocuments.has(document.id)} onToggle={event=>{const open=event.currentTarget.open;setOpenedDocuments(old=>{if(old.has(document.id)===open)return old;const next=new Set(old);if(open)next.add(document.id);else next.delete(document.id);return next;});}} className="rounded-xl border border-border bg-background p-3">
+      <PagedRows items={safe} pageSize={10} label="saved documents" render={document=><details data-testid="saved-document-card" key={document.id} open={openedDocuments.has(document.id)} onToggle={event=>{const open=event.currentTarget.open;setOpenedDocuments(old=>{if(old.has(document.id)===open)return old;const next=new Set(old);if(open)next.add(document.id);else next.delete(document.id);return next;});}} className="rounded-xl border border-border bg-background p-3">
         <summary className="min-h-10 cursor-pointer text-[12px] font-semibold">
           {maskDocumentPII(document.label)} · {document.lines.length} lines
         </summary>

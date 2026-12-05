@@ -1150,12 +1150,12 @@ async function main(){
     await expectText(tab,'Import & review','return to Spend from review inbox');
     console.log('PASS: synthetic Home review inbox counts imported evidence, no automatic posting');
     // Saved-document review must open as a top-layer, single-scroll workspace.
-    await waitFor(()=>tab.invoke(function(){
-      const item=[...document.querySelectorAll('#mc-financial-files details')].find(x=>x.querySelector('summary')?.textContent.includes('synthetic-2026-11.csv'));
-      if(!item)return false;
-      if(!item.open)item.querySelector('summary').click();
-      return !![...item.querySelectorAll('button')].find(b=>b.textContent.includes('Review and add to Spend'));
-    }),'saved synthetic document available for full-screen review');
+    await waitFor(()=>tab.invoke(()=>document.querySelectorAll('[data-testid="saved-document-card"]').length===1),'exactly one saved synthetic document');
+    await tab.invoke(function(){
+      const card=document.querySelector('[data-testid="saved-document-card"]');
+      if(!card.open)card.querySelector('summary').click();
+    });
+    await waitFor(()=>tab.invoke(()=>!![...document.querySelectorAll('[data-testid="saved-document-card"] button')].find(b=>b.textContent.includes('Review and add to Spend'))),'saved synthetic document available for full-screen review');
     await click(tab,'Review and add to Spend');
     await waitFor(()=>tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Full-screen document transaction review"]')),'full-screen document review open');
     const reviewLayout=await tab.invoke(function(){
