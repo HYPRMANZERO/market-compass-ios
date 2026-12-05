@@ -734,12 +734,13 @@ export default function VoiceAssistant({
         documentFacts,
       } : undefined;
       const useAgent = agentMode; // The local model always handles online queries via read-only agent.
-      // Direct Personal tailnet has a separate session and keeps its established route.
-      let streamEnabled = streamAvailable && !useTailnet;
-      const route=useTailnet?'/api/personal/agent/run':streamEnabled?'/api/agent/stream':'/api/agent/run';
+      const runRoute = useTailnet ? '/api/personal/agent/run' : '/api/agent/run';
+      const streamRoute = useTailnet ? '/api/personal/agent/stream' : '/api/agent/stream';
+      let streamEnabled = useTailnet ? personalTailnetSession.agentStreamEnabled === true : streamAvailable;
+      const route = streamEnabled ? streamRoute : runRoute;
       const request: RequestInit = {
         method: 'POST', mode: 'cors', credentials: privateTailnetOrigin(settings.url) === window.location.origin ? 'same-origin' : 'omit', cache: 'no-store',
-        signal: controller.signal,
+        signal: controller.signal, redirect: 'error',
         headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: prompt, financialContext: summary }),
       };
@@ -747,10 +748,14 @@ export default function VoiceAssistant({
       // A disabled gateway can reject the route before inference. Avoid retrying
       // timeouts or interrupted streams that may already have reached the model.
       if (streamEnabled && response.status === 404) {
-        await response.body?.cancel();
-        setStreamAvailable(false);
+        await response.body?.cancel().catch(() => {});
+        if (useTailnet) {
+          setPersonalTailnetSession(previous => previous && previous.token === bearer ? {...previous, agentStreamEnabled:false} : previous);
+        } else {
+          setStreamAvailable(false);
+        }
         streamEnabled = false;
-        response = await fetch(url + '/api/agent/run', request);
+        response = await fetch(url + runRoute, request);
       }
       const allowPreview=!financeEdition&&/^(?:what is a palindrome|what is photosynthesis|explain recursion)\??$/i.test(prompt.trim());
       const payload: unknown = streamEnabled&&response.ok
