@@ -4,6 +4,7 @@
 const CACHE = 'mc-offline-__BUILD_ID__';
 const APP_SHELL = __PRECACHE_JSON__;
 const SHELL_URL = new URL('./index.html', self.registration.scope).href;
+const STATIC_URLS = new Set(APP_SHELL.map(path=>new URL(path,self.registration.scope).href));
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -31,38 +32,22 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const live = await fetch(req, { cache: 'no-store' });
-        if (live.ok && !live.redirected && live.url.startsWith(scope.origin + scope.pathname) &&
-            live.headers.get('Content-Type')?.includes('text/html')) {
-          // Cloudflare Access can return an HTML login page; do not poison the
-          // offline app shell cache with that page when a session expires.
-          const html = await live.clone().text();
-          if (['Market Compass','Compass Personal','Compass Financial Advisor'].some(title => html.includes('<title>'+title+'</title>')) && html.includes('id="root"')) {
-            const cache = await caches.open(CACHE);
-            await cache.put(SHELL_URL, live.clone());
-          }
-        }
+        // Only the install transaction populates the versioned shell. A live
+        // index from another release must never replace this cache's index.
         return live;
       } catch {
-        return (await caches.match(SHELL_URL)) ||
+        return (await (await caches.open(CACHE)).match(SHELL_URL)) ||
           new Response('Market Compass could not open. Connect once to finish installing the offline shell.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
       }
     })());
     return;
   }
-  // Immutable content-hashed JS/CSS assets and icons use cache-first. A new build
-  // installs a new cache atomically, then removes old asset versions.
+  // Exact build-time public allowlist only. Unknown GETs never enter cache,
+  // including same-origin responses from private endpoints or imports.
+  if(!STATIC_URLS.has(url.href))return;
   event.respondWith((async () => {
-    const cached = await caches.match(req);
-    if (cached) return cached;
-    const live = await fetch(req);
-    if (live.ok && !live.redirected && live.type === 'basic' &&
-        !live.headers.get('Content-Type')?.includes('text/html') &&
-        !url.pathname.endsWith('/sw.js') &&
-        (url.pathname.includes('/assets/') || /\.(?:png|svg|webp|woff2|css|js)$/.test(url.pathname))) {
-      const cache = await caches.open(CACHE);
-      await cache.put(req, live.clone());
-    }
-    return live;
+    const cache=await caches.open(CACHE);
+    return (await cache.match(req))||fetch(req);
   })());
 });
 

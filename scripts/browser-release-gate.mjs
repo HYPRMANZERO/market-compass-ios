@@ -402,7 +402,34 @@ async function main(){
     assert.equal(menu.visible,true,'iPhone menu must open an in-app action sheet');
     for(const text of ['View accounts','Add account','Import document','Ask Compass','Markets','Orders & drafts','Spend history','Vault & backup'])
       assert.ok(menu.labels.includes(text),'quick menu missing '+text);
-    await tab.invoke(function(){document.querySelector('button[aria-label="Close Market Compass menu"]')?.click();});
+    if(process.env.VITE_MC_EDITION==='finance'){
+      assert.ok(!menu.labels.includes('Build Tracker'),'Finance must not expose Personal tracker');
+      await tab.invoke(function(){document.querySelector('button[aria-label="Close Market Compass menu"]')?.click();});
+    }else{
+      assert.ok(menu.labels.includes('Build Tracker'),'Personal must expose tracker in menu');
+      await tab.invoke(function(){
+        window.__mcTrackerOriginalFetch=window.fetch;
+        window.fetch=function(resource,init){
+          if(String(resource)==='https://synthetic-test.example.ts.net:8443/api/status'){
+            return Promise.resolve(new Response(JSON.stringify({checkedAt:new Date().toISOString(),financeHold:true,host:{name:'Synthetic host',threads:4,ramFree:1000000000},roadmap:[{section:'Memory',items:[{id:1,title:'Personal, financial, research and outcome partitions with a very long task title',status:'S',note:'Long note for mobile layout validation'}]}],repos:[{name:'Synthetic repo',slug:'market-compass-ios',candidates:[{name:'feature/a-very-long-branch-name-with-no-spaces-for-wrap-validation',sha:'0123456789abcdef'}]}],history:[{at:new Date().toISOString(),type:'task-added',title:'Synthetic task'}]}),{headers:{'Content-Type':'application/json'}}));
+          }
+          return window.__mcTrackerOriginalFetch.call(this,resource,init);
+        };
+        localStorage.setItem('mc:personal:build-tracker-url:v1','https://synthetic-test.example.ts.net:8443/');
+        document.querySelector('[data-testid="menu-build-tracker"]').click();
+      });
+      await waitFor(()=>tab.invoke(function(){return document.querySelector('.cbt-big')?.textContent==='0 / 1';}),'native tracker synthetic response');
+      assert.equal(await tab.invoke(function(){return !!document.querySelector('[data-testid="personal-build-tracker"]')&&!document.querySelector('[data-testid="personal-build-tracker"] iframe')&&!document.querySelector('#mc-backup-controls')&&document.documentElement.classList.contains('cbt-lock');}),true,'tracker must be a dedicated full-screen view with no iframe/vault');
+      await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='Roadmap').click();document.querySelector('.cbt-details summary').click()});
+      await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.cbt-details[open] .cbt-chip');}),'expanded native roadmap');
+      const layout=await tab.invoke(function(){const r=document.querySelector('.cbt'),row=document.querySelector('.cbt-task'),chip=row.querySelector('.cbt-chip'),d=document.querySelector('.cbt-scroll');return {width:r.getBoundingClientRect().width,viewport:innerWidth,noOverflow:document.documentElement.scrollWidth<=innerWidth+1&&d.scrollWidth<=d.clientWidth+1&&chip.getBoundingClientRect().right<=row.getBoundingClientRect().right+1,scroll:getComputedStyle(d).overflowY}});
+      assert.ok(layout.noOverflow&&Math.abs(layout.width-layout.viewport)<=1&&layout.scroll==='auto','native tracker must fit viewport: '+JSON.stringify(layout));
+      await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='History').click()});
+      await expectText(tab,'Activity history','native tracker history');
+      await tab.invoke(function(){document.querySelector('.cbt-back').click();window.fetch=window.__mcTrackerOriginalFetch;delete window.__mcTrackerOriginalFetch;localStorage.removeItem('mc:personal:build-tracker-url:v1')});
+      await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.mc-bs-quick-actions')&&!document.documentElement.classList.contains('cbt-lock');}),'Home restored after tracker');
+      console.log('PASS: Personal native Build Tracker route, synthetic data, mobile width, history and back navigation');
+    }
     await tab.invoke(function(){document.querySelector('.mc-bs-quick-actions button.mc-quick-action')?.click();});
     assert.equal(await tab.invoke(function(){return !!document.querySelector('[aria-label="Account actions"]');}),true,'account options must open directly from Home');
     await tab.invoke(function(){document.querySelector('button[aria-label="Close account actions"]')?.click();});
@@ -589,6 +616,36 @@ async function main(){
       home.click();
     });
     await expectText(tab,'YOUR FINANCIAL SPACE','desktop Home reopened');
+    // Full-viewport AI is route-specific and uses the same bottom dock on desktop.
+    await tab.invoke(function(){
+      const link=document.querySelector('[data-testid="link-nav-local-assistant"]')||
+        [...document.querySelectorAll('aside a')].find(x=>x.getAttribute('href')?.endsWith('/assistant'));
+      if(!link)throw Error('Desktop AI navigation missing');
+      link.click();
+    });
+    await expectText(tab,'Conversation','desktop full-screen AI');
+    const desktopChat=await waitFor(async()=>tab.invoke(function(){
+      const shell=document.querySelector('.mc-fullscreen-chat-shell');
+      const page=document.querySelector('.mc-assistant-page');
+      const composer=document.querySelector('.mc-chat-composer-wrap');
+      const dock=document.querySelector('.mc-mobile-tabbar');
+      const log=document.querySelector('.mc-chat-log');
+      if(!shell||!page||!composer||!dock||!log)return null;
+      const p=page.getBoundingClientRect(),c=composer.getBoundingClientRect(),d=dock.getBoundingClientRect();
+      const aside=document.querySelector('[aria-label="Desktop navigation"]');
+      return {width:p.width,height:p.height,viewportWidth:innerWidth,viewportHeight:innerHeight,
+        dockTop:d.top,dockBottom:d.bottom,dockHeight:d.height,composerBottom:c.bottom,
+        sideVisible:!!aside?.getBoundingClientRect().width,chatScroll:getComputedStyle(log).overflowY,
+        rootHeight:document.documentElement.scrollHeight};
+    }),'desktop chat layout geometry');
+    assert.ok(desktopChat.width>=desktopChat.viewportWidth-2&&!desktopChat.sideVisible,'AI occupies full desktop width: '+JSON.stringify(desktopChat));
+    assert.ok(desktopChat.dockHeight>=54&&Math.abs(desktopChat.dockBottom-desktopChat.viewportHeight)<=3,'desktop dock at viewport bottom: '+JSON.stringify(desktopChat));
+    assert.ok(Math.abs(desktopChat.composerBottom-desktopChat.dockTop)<=3&&desktopChat.chatScroll==='auto','composer directly above dock; chat scrolls: '+JSON.stringify(desktopChat));
+    assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
+    await tab.invoke(function(){document.querySelector('[data-testid="mobile-nav-home"]')?.click();});
+    await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');
+    console.log('PASS: desktop AI full viewport, bottom dock, composer and independent chat scrolling');
+
     await tab.command('Emulation.setDeviceMetricsOverride',{
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
@@ -772,6 +829,11 @@ async function main(){
     assert.equal(scrollBoundary.chatTouchAction,'pan-y','message gestures remain vertical');
     assert.ok(Math.abs(scrollBoundary.scrollBefore-scrollBoundary.scrollAfter)<=1,
       'dragging outside chat must not scroll the outer document: '+JSON.stringify(scrollBoundary));
+    // Intermediate dismissal frame: the keyboard has mostly disappeared,
+    // but an accessory-bar-sized 49px strip has not yet recovered.
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:795,deviceScaleFactor:3,mobile:true});
+    await tab.invoke(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),true,'accessory strip is not complete recovery');
     await tab.command('Emulation.setDeviceMetricsOverride',{
       width:390,height:844,deviceScaleFactor:3,mobile:true
     });
@@ -828,7 +890,27 @@ async function main(){
       const visual=window.visualViewport;
       return Math.abs(nav.top-page.bottom)<=5&&Math.abs(nav.bottom-((visual?.height??innerHeight)+(visual?.offsetTop??0)))<=5&&Math.abs(scrollY)<=1;
     }),'second keyboard recovery restores actual bottom anchor and document scroll');
-    console.log('PASS: both keyboard dismissal sequences restore composer and dock geometry');
+    // Third cycle: WebKit may restore the layout viewport but keep reporting
+    // an accessory-only visualViewport deficit. Model that discrepancy and
+    // require recovery to the PRE-keyboard dock rather than to the stale strip.
+    await tab.invoke(()=>document.querySelector('textarea.mc-composer-input').focus());
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-input-focused')),'third keyboard focus');
+    await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:520,deviceScaleFactor:3,mobile:true});
+    await waitFor(()=>tab.invoke(()=>document.documentElement.classList.contains('mc-chat-keyboard-open')),'third keyboard contraction');
+    await tab.invoke(()=>{Object.defineProperty(window.visualViewport,'height',{configurable:true,get:()=>Math.min(innerHeight,795)});});
+    try{
+      await tab.command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
+      await tab.invoke(()=>window.visualViewport.dispatchEvent(new Event('resize')));
+      await waitFor(()=>tab.invoke(()=>{
+        const nav=document.querySelector('.mc-mobile-tabbar');const page=document.querySelector('.mc-assistant-page');
+        if(!nav||!page||getComputedStyle(nav).display==='none')return false;
+        const rect=nav.getBoundingClientRect();
+        return Math.abs(rect.bottom-innerHeight)<=5&&Math.abs(rect.top-page.getBoundingClientRect().bottom)<=5;
+      }),'stale accessory-only viewport restores pre-keyboard dock',6000);
+    }finally{
+      await tab.invoke(()=>{delete window.visualViewport.height;window.visualViewport.dispatchEvent(new Event('resize'));document.querySelector('textarea.mc-composer-input')?.blur();});
+    }
+    console.log('PASS: both keyboard dismissal sequences restore composer and dock geometry; stale accessory strip recovered');
 
     // Bank consent lives in the inline + drawer, not the initial chat viewport.
     await tab.invoke(function(){
@@ -1190,12 +1272,12 @@ async function main(){
     });
     await waitFor(()=>tab.invoke(()=>!!document.querySelector('.mc-composer-input')),'transaction recording composer');
     const recordPrompt='Record this: This month (26 nov 2026):\nSalary - 123.45\nGym - 6.78';
-    async function sendRecording(){
+    async function sendRecording(prompt=recordPrompt){
       await tab.invoke(function(prompt){
         const field=document.querySelector('.mc-composer-input');
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,prompt);
         field.dispatchEvent(new Event('input',{bubbles:true}));
-      },recordPrompt);
+      },prompt);
       await waitFor(()=>tab.invoke(()=>!!document.querySelector('button[aria-label="Send question"]:not([disabled])')),'recording submit enabled');
       await tab.invoke(()=>document.querySelector('button[aria-label="Send question"]').click());
       await waitFor(()=>tab.invoke(()=>document.querySelectorAll('[aria-label="Review transaction batch"] fieldset').length===2),'two editable review rows');
@@ -1228,6 +1310,70 @@ async function main(){
     await sendRecording();
     await expectText(tab,'Possible duplicate or repeated transaction','repeat batch blocked');
     console.log('PASS: chat review commits two synthetic ledger rows to encrypted storage and blocks replay');
+    // Both editions must activate the new authority through the real UI, save
+    // a new reviewed ledger batch, export a compatible backup, lock and reopen.
+    // The entire flow remains on the independent synthetic test origin.
+    // A rejected duplicate does not create a review panel; navigate directly.
+    await tab.invoke(function(){
+      const home=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')].find(a=>a.textContent.includes('Home'));
+      if(!home)throw Error('Home tab missing');home.click();
+    });
+    await expectText(tab,'Encrypted vault & settings','vault settings after migration test navigation');
+    await tab.invoke(function(){
+      const settings=document.getElementById('mc-backup-controls');
+      if(!settings)throw Error('Vault controls missing');settings.open=true;
+      window.confirm=()=>true;
+    });
+    await waitFor(()=>tab.invoke(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Activate incremental CompactVault')&&!b.disabled)),'activation enabled');
+    await click(tab,'Activate incremental CompactVault');
+    await expectText(tab,'Incremental CompactVault active.','journal authority activated through UI');
+    const pointer=await storedRecord(tab);
+    assert.equal(pointer?.kind,'compactvault-journal','authoritative legacy slot is now a journal marker');
+    const migrationNamespace=pointer.namespace;
+    await tab.invoke(function(){
+      const link=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')].find(a=>a.getAttribute('href')?.endsWith('/assistant'));
+      if(!link)throw Error('AI tab missing');link.click();
+    });
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('.mc-composer-input')),'journal transaction composer');
+    await sendRecording('Record this: This month (27 nov 2026):\nSalary - 321.45\nGym - 8.76');
+    await expectText(tab,'Added 2 entries to this device','journal ledger append');
+    await click(tab,'Close review');
+    await tab.invoke(function(){
+      const home=[...document.querySelectorAll('[aria-label="Mobile app tabs"] a')].find(a=>a.textContent.includes('Home'));
+      if(!home)throw Error('Home tab missing');home.click();
+    });
+    await expectText(tab,'Encrypted vault & settings','journal backup controls');
+    await tab.invoke(function(){
+      document.getElementById('mc-backup-controls').open=true;
+      Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true});
+      window.confirm=()=>true;
+      const original=URL.createObjectURL.bind(URL);
+      URL.createObjectURL=blob=>{if(blob instanceof Blob&&blob.type==='application/json')window.__cvExportPromise=blob.text();return original(blob);};
+    });
+    await waitFor(()=>tab.invoke(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Export encrypted backup')&&!b.disabled)),'journal export enabled');
+    await click(tab,'Export encrypted backup');
+    await expectText(tab,'Encrypted backup prepared. Tap Export again','journal compatible backup prepared');
+    await click(tab,'Backup & lock app');
+    await expectText(tab,'Unlock Market Compass','journal lock after export');
+    const compatible=await tab.invoke(async()=>JSON.parse(await window.__cvExportPromise));
+    assert.equal(compatible.version,2,'journal export remains legacy compatible');
+    const afterMigration=await tab.invoke(async function(record,password){
+      const bytes=v=>Uint8Array.from(atob(v),ch=>ch.charCodeAt(0));
+      const secret=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveKey']);
+      const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(record.salt),iterations:record.iterations,hash:'SHA-256'},secret,{name:'AES-GCM',length:256},false,['decrypt']);
+      const packed=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(record.iv)},key,bytes(record.ciphertext));
+      const payload=record.compression==='gzip'?await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():packed;
+      return JSON.parse(new TextDecoder().decode(payload));
+    },compatible,pass);
+    assert.equal(afterMigration.expenseEntries.filter(e=>e.date==='2026-11-27'&&((e.description==='Salary'&&e.amount===321.45)||(e.description==='Gym'&&e.amount===8.76))).length,2,'both new reviewed ledger rows survive journal export');
+    assert.equal(afterMigration.expenseEntries.filter(e=>e.date==='2026-11-26'&&((e.description==='Salary'&&e.amount===123.45)||(e.description==='Gym'&&e.amount===6.78))).length,2,'pre-migration ledger rows survive');
+    assert.equal((await storedRecord(tab)).namespace,migrationNamespace,'lock does not overwrite journal pointer');
+    await input(tab,'#vault-password',pass);
+    await click(tab,'Unlock Market Compass');
+    await expectText(tab,'Encrypted vault & settings','authoritative journal reopen');
+    await tab.invoke(()=>{document.getElementById('mc-backup-controls').open=true;});
+    await expectText(tab,'Incremental CompactVault active.','journal remains authoritative after unlock');
+    console.log('PASS: both-edition UI activation, post-migration ledger write, compatible encrypted export and journal reopen');
     console.log('BROWSER RELEASE GATE PASS (synthetic data, Chromium; not iPhone Safari)');
   }finally{
     tab?.close();

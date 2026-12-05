@@ -119,7 +119,7 @@ test('both editions share the resting dock anchor and measure its edge, then cle
     assert.ok(module.includes("root.style.removeProperty('"+variable+"'"));
   }
   assert.match(css,/html\.mc-assistant-route:not\(\.mc-chat-keyboard-open\) \.mc-mobile-tabbar/);
-  assert.match(css,/bottom:0 !important/);
+  assert.match(css,/bottom:var\(--mc-chat-dock-bottom-adjust,0px\) !important/);
   assert.match(css,/height:var\(--mc-chat-dock-top, calc\(100dvh - var\(--mc-dock-height, 102px\)\)\) !important/);
   assert.match(css,/padding-bottom:clamp\(10px,env\(safe-area-inset-bottom,0px\),34px\) !important/);
   assert.match(css,/html\.mc-chat-keyboard-open \.mc-mobile-content\.mc-assistant-page/);
@@ -145,8 +145,28 @@ test('early blur keeps contracted keyboard geometry, and retained focus recovers
   assert.equal(chatKeyboardPhase(true,false,844,520),true);
   assert.equal(chatKeyboardPhase(false,true,844,520),true);
   assert.equal(chatKeyboardPhase(false,true,844,720),true);
-  assert.equal(chatKeyboardPhase(false,true,844,795),false);
+  assert.equal(chatKeyboardPhase(false,true,844,795),true);
+  assert.equal(chatKeyboardPhase(true,true,844,795),true);
+  assert.equal(chatKeyboardPhase(false,true,844,834),false);
   assert.equal(chatKeyboardPhase(true,true,844,844),false);
   assert.equal(chatKeyboardPhase(false,false,844,795),false);
   assert.equal(chatKeyboardPhase(true,false,844,520),true);
+});
+
+test('accessory-strip intermediate geometry is not accepted as keyboard dismissal',()=>{
+ for(const focused of [true,false]){
+  let open=chatKeyboardPhase(true,false,844,520);
+  for(const height of [680,760,780,795,800,820,830]){
+   open=chatKeyboardPhase(focused,open,844,height);
+   assert.equal(open,true,'partial recovery must keep dock hidden at '+height);
+  }
+  assert.equal(chatKeyboardPhase(focused,open,844,844),false);
+ }
+});
+
+test('settled accessory-only residual recovers tabs, but a real keyboard cannot time out',()=>{
+ assert.equal(chatKeyboardPhase(true,true,844,795,true),false);
+ assert.equal(chatKeyboardPhase(false,true,844,780,true),false);
+ assert.equal(chatKeyboardPhase(true,true,844,520,true),true);
+ assert.equal(chatKeyboardPhase(false,true,844,740,true),true);
 });

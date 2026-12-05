@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { Bell, ChevronLeft, ChevronRight, CircleAlert, Edit2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import PagedRows from './PagedRows';
 import { localDate } from '@/lib/dailyBackup';
 import SalaryPush from './SalaryPush';
 import {Link} from 'wouter';
@@ -62,9 +63,9 @@ export default function MonthlyExpenses({entries,settings,currency,region='ZA',d
   const activeRange=salaryCycle(today),selected=salaryCycle(cycleStart);
   const active=selected.start===activeRange.start;
   const allEntries=Array.isArray(entries)?entries:[];
-  const analysis=cycleAnalysis(allEntries,cycleStart,currency,settings.cycleBudget);
-  const historicalTrends=cycleSpendingTrends(allEntries,cycleStart,today,currency);
-  const cutIdeas=cycleCashflowCutIdeas(allEntries,cycleStart,currency);
+  const analysis=useMemo(()=>cycleAnalysis(allEntries,cycleStart,currency,settings.cycleBudget),[allEntries,cycleStart,currency,settings.cycleBudget]);
+  const historicalTrends=useMemo(()=>cycleSpendingTrends(allEntries,cycleStart,today,currency),[allEntries,cycleStart,today,currency]);
+  const cutIdeas=useMemo(()=>cycleCashflowCutIdeas(allEntries,cycleStart,currency),[allEntries,cycleStart,currency]);
   const suggestedManualCategory=suggestKnownSpendCategory(kind,description,region);
   // Recompute only after approved ledger data, selected cycle or budget changes.
   // No transaction descriptions or banking identifiers enter this summary.
@@ -76,16 +77,16 @@ export default function MonthlyExpenses({entries,settings,currency,region='ZA',d
   // Do not silently discard a half-entered transaction when opening AI.
   const unsavedEntry=Boolean(editingId||description.trim()||paidVia.trim()||amount.trim()||
     linkedDebtId||accountLabel.trim()||remaining.trim()||note.trim());
-  const selectedEntries=cycleEntries(allEntries,cycleStart,currency)
-    .slice().sort((a,b)=>b.date.localeCompare(a.date)||b.recordedAt.localeCompare(a.recordedAt));
-  const shownEntries=selectedEntries.filter(e=>{
+  const selectedEntries=useMemo(()=>cycleEntries(allEntries,cycleStart,currency)
+    .slice().sort((a,b)=>b.date.localeCompare(a.date)||b.recordedAt.localeCompare(a.recordedAt)),[allEntries,cycleStart,currency]);
+  const shownEntries=useMemo(()=>selectedEntries.filter(e=>{
     if(viewFilter==='all')return true;
     if(viewFilter==='unsorted')return expenseCategoryNeedsSorting(e.category);
     if(viewFilter==='income')return e.kind==='income';
     if(viewFilter==='outflow')return e.kind==='expense'||e.kind==='debt-payment';
     if(viewFilter==='transfers')return e.kind==='transfer';
     return viewFilter.startsWith('category:')&&e.category===viewFilter.slice(9);
-  });
+  }),[selectedEntries,viewFilter]);
   const currentSalaryEntered=cycleEntries(allEntries,activeRange.start,currency)
     .some(e=>e.kind==='income'&&e.category==='salary');
   const salaryDay=today.endsWith('-26');
@@ -461,7 +462,7 @@ export default function MonthlyExpenses({entries,settings,currency,region='ZA',d
           </optgroup>
         </select>
       </label>
-      <p className="mt-2 text-[11px] text-muted-foreground">Showing {shownEntries.length} of {analysis.count} reviewed entries. Filters never remove or modify saved money movements.</p>
+      <p className="mt-2 text-[11px] text-muted-foreground">{shownEntries.length} of {analysis.count} reviewed entries match this filter. Filters never remove or modify saved money movements.</p>
       {selectedEntries.length===0?<div className="fin-empty">
         <span className="fin-empty-icon"><Plus size={20} aria-hidden="true"/></span>
         <h3>No entries in this cycle yet</h3>
@@ -473,7 +474,7 @@ export default function MonthlyExpenses({entries,settings,currency,region='ZA',d
           </button>
         </div>
       </div>:
-        <div className="mt-3 space-y-2">{shownEntries.map(e=><div key={e.id} className="rounded-xl border border-border p-3">
+        <div className="mt-3 space-y-2"><PagedRows key={cycleStart+'|'+viewFilter+'|'+currency} items={shownEntries} label="transactions" render={e=><div key={e.id} className="rounded-xl border border-border p-3">
           <div className="flex items-start justify-between gap-3"><div className="min-w-0">
             <div className="text-[12px] font-bold">{e.description}</div>
             <div className="mt-1 text-[11px] text-muted-foreground">{readable(e.date)} · {e.paidVia} · {EXPENSE_KINDS.find(x=>x.value===e.kind)?.label}</div>
@@ -502,7 +503,7 @@ export default function MonthlyExpenses({entries,settings,currency,region='ZA',d
             <button type="button" onClick={()=>edit(e)} className="flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold"><Edit2 size={13}/> Edit</button>
             <button type="button" onClick={()=>{if(window.confirm('Delete this locally saved entry? Any manually updated Debt Plan balance will remain unchanged.'))onDelete(e.id);}} className="flex min-h-9 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-destructive"><Trash2 size={13}/> Delete</button>
           </div>
-        </div>)}</div>}
+        </div>}/></div>}
       {selectedEntries.length>0&&shownEntries.length===0&&<p className="mt-3 text-[12px] text-muted-foreground">No recorded movements match this filter.</p>}
       <p className="mt-3 text-[11px] leading-5 text-muted-foreground">Entries are encrypted in this device's vault. Export your vault backup to move records to another device; they are not automatically synchronized with the desktop's AI memory.</p>
     </section>

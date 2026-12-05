@@ -1,4 +1,5 @@
-import {useMemo,useState} from 'react';
+import {useMemo,useState,type Dispatch,type SetStateAction} from 'react';
+import PagedRows from './PagedRows';
 import {maskDocumentPII} from '@/lib/documentIntelligence';
 import {preparedDocumentReview} from '@/lib/reviewSuggestions';
 import {documentReconciliation,assertDocumentApprovalDates} from '@/lib/documentReconciliation';
@@ -15,7 +16,7 @@ import {
   documentAppliedIndices,documentRowBlockReason,type ReviewedLedgerDecision
 } from '@/lib/reviewedDocumentLedger';
 
-type ReviewRow={checked:boolean;date:string;kind:ExpenseKind|'';category:ExpenseCategory|''};
+export type ReviewRow={checked:boolean;date:string;kind:ExpenseKind|'';category:ExpenseCategory|''};
 type Props={
   document:LocalFinanceDocument;
   entries:ExpenseEntry[];
@@ -23,15 +24,18 @@ type Props={
   region?:string;
   currencyReviewRequired:boolean;
   onApply:(entries:ExpenseEntry[])=>void;
+  reviewDraft?:Record<number,ReviewRow>;
+  onReviewDraftChange?:Dispatch<SetStateAction<Record<number,ReviewRow>>>;
 };
 const showMoney=(value:number|null)=>value===null?'Unknown amount':
   new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR',maximumFractionDigits:2}).format(value);
 
 /** Suggest classifications locally and require confirmation before posting. */
 export default function ReviewedDocumentLedger({
-  document,entries,currency,region='ZA',currencyReviewRequired,onApply
+  document,entries,currency,region='ZA',currencyReviewRequired,onApply,reviewDraft,onReviewDraftChange
 }:Props){
-  const [draft,setDraft]=useState<Record<number,ReviewRow>>({});
+  const [localDraft,setLocalDraft]=useState<Record<number,ReviewRow>>({});
+  const draft=reviewDraft??localDraft,setDraft=onReviewDraftChange??setLocalDraft;
   const [feedback,setFeedback]=useState('');
   const [error,setError]=useState('');
   const applied=documentAppliedIndices(document,entries);
@@ -194,7 +198,7 @@ export default function ReviewedDocumentLedger({
       Select {suggested.length} suggested transactions
     </button>}
     <div className="mt-3 max-h-[58vh] space-y-2 overflow-y-auto rounded-xl border border-border bg-background/40 p-2 sm:max-h-[640px] sm:p-3">
-      {document.lines.map((line,index)=>{
+      <PagedRows items={document.lines} label="document review rows" render={(line,index)=>{
         const already=applied.has(index);
         const risk=risks[index];
         const categoryConflict=categoryConflicts.get(index);
@@ -271,7 +275,7 @@ export default function ReviewedDocumentLedger({
             </label>
           </div>}
         </div>;
-      })}
+      }}/>
     </div>
     <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
       {selected.length} selected; {ready.length} available to review, {pendingUnsorted} uncategorized. This shows only
