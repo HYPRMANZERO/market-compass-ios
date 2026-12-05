@@ -28,9 +28,14 @@ test('import form de-clutters password and limits; no password saved in state',a
  assert.doesNotMatch(s,/setPassword\(/);
 });
 
-test('reviewer isolates long lists in scrollable rows and uses confirmation',async()=>{
+test('reviewer uses a full-screen dialog, one scrolling area and explicit confirmation',async()=>{
  const s=await read('components/ReviewedDocumentLedger.tsx');
- assert.match(s,/max-h-\[58vh\]/);
+ assert.match(s,/<dialog ref=\{dialog\}/);
+ assert.match(s,/showModal\(\)/);
+ assert.match(s,/data-testid="document-review-scroll"[^>]*overflow-y-auto/);
+ assert.match(s,/data-testid="document-review-rows"/);
+ assert.doesNotMatch(s,/max-h-\[58vh\]/);
+ assert.match(s,/setView\('selected'\)/);
  assert.match(s,/window\.confirm/);
  assert.match(s,/aria-pressed|aria-label/);
  assert.doesNotMatch(s,/fetch\(|sendBeacon/);
