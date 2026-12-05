@@ -1,0 +1,2 @@
+# Keep service-worker template bytes stable across release builds and audits.
+/artifacts/market-compass/public/sw.js text eol=lf
