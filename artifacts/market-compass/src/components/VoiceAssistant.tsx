@@ -186,6 +186,7 @@ export default function VoiceAssistant({
   const [shareFinancialContext, setShareFinancialContext] = useState(settings.shareFinancialContext);
   const [connection, setConnection] = useState<ConnectionStatus>('not-configured');
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [streamAvailable, setStreamAvailable] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [provisional,setProvisional]=useState('');
@@ -351,6 +352,7 @@ export default function VoiceAssistant({
   // Reconnect after every vault unlock, and on visibility/network changes.
   // A failed connection does not discard or disable the encrypted settings.
   useEffect(() => {
+    setStreamAvailable(false);
     if (!settings.enabled) {
       setConnection(settings.url ? 'paused' : 'not-configured');
       setConnectionMessage('');
@@ -411,6 +413,7 @@ export default function VoiceAssistant({
           throw Error(why);
         }
         if (!active || probeSerial.current !== id) return;
+        setStreamAvailable('agentStreamEnabled' in payload && payload.agentStreamEnabled === true);
         setConnection('connected');
         setConnectionMessage('Private desktop AI connected. Reconnection is automatic while the app is open and unlocked.');
       } catch (err) {
@@ -731,16 +734,24 @@ export default function VoiceAssistant({
         documentFacts,
       } : undefined;
       const useAgent = agentMode; // The local model always handles online queries via read-only agent.
-      // Disabled by default. Direct Personal tailnet uses its existing authenticated route
-      // until that gateway also advertises a verified streaming endpoint.
-      const streamEnabled=import.meta.env.VITE_MC_AGENT_STREAM_ENABLED==='1'&&!useTailnet;
+      // Direct Personal tailnet has a separate session and keeps its established route.
+      let streamEnabled = streamAvailable && !useTailnet;
       const route=useTailnet?'/api/personal/agent/run':streamEnabled?'/api/agent/stream':'/api/agent/run';
-      const response = await fetch(url + route, {
+      const request: RequestInit = {
         method: 'POST', mode: 'cors', credentials: privateTailnetOrigin(settings.url) === window.location.origin ? 'same-origin' : 'omit', cache: 'no-store',
         signal: controller.signal,
         headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: prompt, financialContext: summary }),
-      });
+      };
+      let response = await fetch(url + route, request);
+      // A disabled gateway can reject the route before inference. Avoid retrying
+      // timeouts or interrupted streams that may already have reached the model.
+      if (streamEnabled && response.status === 404) {
+        await response.body?.cancel();
+        setStreamAvailable(false);
+        streamEnabled = false;
+        response = await fetch(url + '/api/agent/run', request);
+      }
       const allowPreview=!financeEdition&&/^(?:what is a palindrome|what is photosynthesis|explain recursion)\??$/i.test(prompt.trim());
       const payload: unknown = streamEnabled&&response.ok
         ?await readAgentStream(response,{signal:controller.signal,allowPreview,onPreview:text=>{
