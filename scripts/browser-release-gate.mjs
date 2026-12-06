@@ -638,6 +638,13 @@ async function main(){
     await expectText(tab,'YOUR FINANCIAL SPACE','desktop Home reopened');
     // Inject a synthetic speech recognizer before mounting the desktop chat. No microphone or external service is used.
     await tab.invoke(function(){
+      window.__displayCheck = {requests:0, stops:0};
+      Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async options=>{
+        if(options.audio!==false)throw Error('Unexpected audio request');
+        window.__displayCheck.requests++;
+        const track={label:'Synthetic window',stop(){window.__displayCheck.stops++;}};
+        return {getVideoTracks:()=>[track],getTracks:()=>[track]};
+      }});
       window.__mcVoiceMock={starts:0,stops:0,aborts:0,active:null};
       window.SpeechRecognition=class {
         processLocally=false;
@@ -676,6 +683,15 @@ async function main(){
     assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
     if(process.env.VITE_MC_EDITION!=='finance'){
       const before=await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length);
+      assert.equal(await tab.invoke(()=>window.__displayCheck.requests),0,'context selection must be explicit');
+      await tab.invoke(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Choose window name').click());
+      await waitFor(()=>tab.invoke(()=>window.__displayCheck.stops===1 && [...document.querySelectorAll('button')].some(b=>b.textContent==='Add name to draft')),'context label reviewed with capture stopped');
+      assert.equal(await tab.invoke(()=>document.querySelector('.mc-composer-input').value),'');
+      await tab.invoke(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Add name to draft').click());
+      await waitFor(()=>tab.invoke(()=>document.querySelector('.mc-composer-input').value==='Window: Synthetic window'),'context staged for review');
+      assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before);
+      await tab.invoke(()=>{const f=document.querySelector('.mc-composer-input');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(f,'');f.dispatchEvent(new Event('input',{bubbles:true}));});
+      await waitFor(()=>tab.invoke(()=>!!document.querySelector('button[aria-label="Speak a question"]')),'context draft cleared');
       const restoreRecognizer=await tab.invoke(()=>{
         window.__mcLocalRecognizer=window.SpeechRecognition;
         window.SpeechRecognition=class { start(){window.__mcVoiceMock.starts++;} };
@@ -703,6 +719,7 @@ async function main(){
     }else{
       await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
       assert.equal(await tab.invoke(()=>window.__mcVoiceMock.starts),0,'Finance must not enable Personal shortcut');
+      assert.equal(await tab.invoke(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Choose window name')),false,'Finance excludes display context');
     }
     await tab.invoke(function(){document.querySelector('[data-testid="link-nav-overview"]')?.click();});
     await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');
