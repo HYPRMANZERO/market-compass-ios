@@ -1323,7 +1323,7 @@ ion-card.mc-wallet-hero::after {
 .mc-account-row + .mc-account-row {
   border-top: 1px solid var(--fin-line-soft);
 }
-.mc-account-row summary {
+.mc-account-row .mc-account-open {
   min-height: 74px;
   padding: 12px 14px;
 }
@@ -1565,7 +1565,7 @@ h1.serif,
 @media (prefers-reduced-motion: no-preference) {
   .mc-quick-action,
   .mc-stat-card,
-  .mc-account-row summary,
+  .mc-account-row .mc-account-open,
   .mc-mobile-tabbar .mc-tab-link,
   .mc-wallet-cta,
   .fin-hero-stat {
@@ -1579,7 +1579,7 @@ h1.serif,
 @media (prefers-reduced-motion: reduce) {
   .mc-quick-action,
   .mc-stat-card,
-  .mc-account-row summary,
+  .mc-account-row .mc-account-open,
   .mc-mobile-tabbar .mc-tab-link,
   .mc-wallet-cta,
   .fin-hero-stat {

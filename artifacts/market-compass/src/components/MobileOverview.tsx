@@ -1,7 +1,8 @@
+import DetailScreen from './DetailScreen';
 import {useEffect,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
-  Activity, ArrowRight, ArrowUpRight, ChevronDown, FileClock,
+  Activity, ArrowRight, ArrowUpRight, FileClock,
   FileText, Landmark, Plus, ReceiptText, ShieldCheck,
   Sparkles, WalletCards, X
 } from 'lucide-react';
@@ -168,6 +169,7 @@ export default function MobileOverview({
 
     <FinancialPulse entries={entries} documents={documents} currency={currency} settings={expenseSettings}/>
 
+    <DetailScreen title="Recurring outflows" summary={recurringOutflows.length+' identified patterns · Approved history only'}>
     <IonCard className="mc-app-section mc-ionic-surface rounded-[22px] border border-border bg-card p-4 shadow-sm" role="region" aria-label="Recurring expense identification">
       <div className="mc-app-section-heading"><h2>Recurring outflows</h2><span>Approved history only</span></div>
       <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Suggestions require matching payments across two or more separate salary cycles. They are not future bills or scheduled debits.</p>
@@ -178,6 +180,7 @@ export default function MobileOverview({
         </li>)}</ul>}
       <Link href="/expenses" className="mt-3 inline-flex min-h-10 items-center text-[11px] font-semibold text-primary">Review source transactions <ArrowRight size={14} className="ml-1"/></Link>
     </IonCard>
+    </DetailScreen>
 
     <section className="mc-app-section" aria-label="Your saved accounts">
       <div className="mc-app-section-heading">
@@ -193,8 +196,10 @@ export default function MobileOverview({
           // never proof of when the separately entered account balance changed.
           const evidence=accountLinkedEvidence(entries,account.id,currency,localDate());
           const linked=evidence.recentEntries;
-          return <details className="mc-account-row" key={account.id}>
-            <summary aria-label={'Expand details for '+maskDocumentPII(account.name||'account')}>
+          const label=maskDocumentPII(account.name.trim())||`Account ${index+1}`;
+          return <DetailScreen key={account.id} title={label} summary="Manual balance · Not bank synced"
+            wrapperClassName="mc-account-row" triggerClassName="mc-account-open" triggerLabel={'View details for '+label}
+            triggerContent={<>
               <span className="mc-account-avatar" aria-hidden="true"><WalletCards size={20}/></span>
               <span className="mc-account-label">
                 <strong>{maskDocumentPII(account.name.trim())||`Account ${index+1}`}</strong>
@@ -202,9 +207,9 @@ export default function MobileOverview({
               </span>
               <span className="mc-account-right">
                 <strong>{balance===null?'Not entered':money(balance,currency)}</strong>
-                <ChevronDown className="mc-account-chevron" size={17} aria-hidden="true"/>
+                <ArrowRight className="mc-account-chevron" size={17} aria-hidden="true"/>
               </span>
-            </summary>
+            </>}>
             <div className="mc-account-details row g-2">
               <div className="col-6">
                 <span>Annual rate</span>
@@ -234,7 +239,7 @@ export default function MobileOverview({
                 <Link href="/debt">Edit repayment details <ArrowUpRight size={14} aria-hidden="true"/></Link>
               </div>
             </div>
-          </details>;
+          </DetailScreen>;
         })}
         {accounts.length>4&&<Link href="/debt" className="mc-account-more">
           View all {accountsCount} accounts <ArrowRight size={15} aria-hidden="true"/>

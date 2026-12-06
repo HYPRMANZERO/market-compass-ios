@@ -227,13 +227,16 @@ try{
   await expect('TEST CARD','saved account overview');
   const row=await js(function(){
     const box=document.querySelector('.mc-account-row');if(!box)return null;
-    box.querySelector('summary')?.click();
-    return {name:box.querySelector('.mc-account-label strong')?.textContent,
+    const dialog=box.querySelector('dialog.mc-section-detail');
+    box.querySelector('button.mc-account-open')?.click();
+    const result={name:box.querySelector('.mc-account-label strong')?.textContent,
       source:box.querySelector('.mc-account-label small')?.textContent,
       balance:box.querySelector('.mc-account-right strong')?.textContent,
-      details:box.querySelector('.mc-account-details')?.textContent,open:box.open};
+      details:box.querySelector('.mc-account-details')?.textContent,open:dialog?.open&&dialog.matches(':modal')};
+    dialog?.querySelector('[data-section-back]')?.click();
+    return {...result,closed:!dialog?.open};
   });
-  assert.ok(row);assert.equal(row.open,true);
+  assert.ok(row);assert.equal(row.open,true);assert.equal(row.closed,true);
   assert.match(row.name,/\[redacted number\]/);
   assert.ok(!row.name.includes('123456789012'));
   assert.match(row.source,/Manual balance · Not bank synced/);

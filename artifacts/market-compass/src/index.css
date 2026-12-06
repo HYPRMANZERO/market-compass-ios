@@ -614,8 +614,7 @@ nav[aria-label="Spend sections"] button[aria-pressed="true"] {
 .mc-stat-strip small { display: block; margin-top: 2px; font-size: 10px; color: hsl(var(--muted-foreground)); }
 .mc-account-list { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 21px; background: hsl(var(--card)); }
 .mc-account-row + .mc-account-row { border-top: 1px solid hsl(var(--border) / .7); }
-.mc-account-row summary { display: flex; align-items: center; min-height: 77px; padding: 12px 13px; gap: 10px; cursor: pointer; list-style: none; }
-.mc-account-row summary::-webkit-details-marker { display: none; }
+.mc-account-row .mc-account-open { display: flex; width:100%; text-align:left; border:0; background:transparent; align-items: center; min-height: 77px; padding: 12px 13px; gap: 10px; cursor: pointer; list-style: none; }
 .mc-account-avatar { display: grid; flex: none; place-items: center; width: 43px; height: 43px; border-radius: 15px; background: hsl(159 20% 90%); color: #285243; }
 .mc-account-label { min-width: 0; flex: 1; }
 .mc-account-label strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 800; }
@@ -623,7 +622,6 @@ nav[aria-label="Spend sections"] button[aria-pressed="true"] {
 .mc-account-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; max-width: 45%; }
 .mc-account-right strong { font-size: 12px; font-weight: 800; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .mc-account-chevron { color: hsl(var(--muted-foreground)); transition: transform .16s ease; }
-.mc-account-row[open] .mc-account-chevron { transform: rotate(180deg); }
 .mc-account-details { margin: 0 13px 12px; padding: 12px; border-radius: 14px; background: hsl(var(--muted) / .65); }
 .mc-account-details > div > span { display: block; font-size: 10px; color: hsl(var(--muted-foreground)); }
 .mc-account-details > div > strong { display: block; margin-top: 4px; font-size: 12px; font-weight: 800; }

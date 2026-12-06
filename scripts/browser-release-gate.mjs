@@ -587,17 +587,22 @@ async function main(){
     const accountUi=await tab.invoke(function(){
       const account=[...document.querySelectorAll('.mc-account-row')].find(x=>x.textContent.includes('SYNTHETIC CREDIT CARD'));
       if(!account)return null;
-      account.querySelector('summary')?.click();
-      return {
+      const trigger=account.querySelector('button.mc-account-open'),dialog=account.querySelector('dialog.mc-section-detail');
+      const before=account.getBoundingClientRect().height;
+      trigger?.click();
+      const result={
         balance:account.querySelector('.mc-account-right')?.textContent,
-        expanded:account.open,
+        expanded:dialog?.open&&dialog.matches(':modal'),
+        unchanged:Math.abs(account.getBoundingClientRect().height-before)<=2,
         details:account.querySelector('.mc-account-details')?.textContent,
         source:account.querySelector('.mc-account-label small')?.textContent
       };
+      dialog?.querySelector('[data-section-back]')?.click();
+      return {...result,closed:!dialog?.open};
     });
     assert.ok(accountUi?.balance?.includes('1')&&accountUi?.balance?.includes('840'),
       'entered account balance should be visible in banking row');
-    assert.equal(accountUi?.expanded,true,'per-account details must expand');
+    assert.ok(accountUi?.expanded&&accountUi.unchanged&&accountUi.closed,'account opens a separate modal screen without expanding its row');
     assert.ok(accountUi?.details?.includes('18.5%'),
       'account details must preserve owner-entered APR');
     assert.match(accountUi?.source??'',/Manual balance · Not bank synced/);

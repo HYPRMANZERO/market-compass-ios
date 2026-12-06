@@ -6,7 +6,7 @@ test('financial-document importer is deferred until opened, never bundled into c
   assert.match(app,/const LocalFinanceFiles=lazy\(\(\)=>import\('@\/components\/LocalFinanceFiles'\)\)/);
   assert.doesNotMatch(app,/^import LocalFinanceFiles from /m);
   assert.match(app,/homeImporterOpen,setHomeImporterOpen/);
-  assert.match(app,/onToggle=\{event=>setHomeImporterOpen\(event.currentTarget.open\)\}/);
+  assert.match(app,/onOpenChange=\{setHomeImporterOpen\}/);
   assert.match(app,/\{homeImporterOpen && <Suspense/);
   assert.equal((app.match(/<LocalFinanceFiles\b/g)||[]).length,3);
   assert.equal((app.match(/Opening the local document importer\.\.\./g)||[]).length,3);
