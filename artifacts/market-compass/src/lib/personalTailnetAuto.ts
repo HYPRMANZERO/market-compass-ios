@@ -4,7 +4,7 @@
  * HYPRBOX. A Tailscale user identity and short-lived session are checked by the
  * loopback gateway on every request. Browser bearer is held in memory only.
  */
-export type PersonalTailnetSession={origin:string;token:string;expiresAt:number;agentStreamEnabled?:boolean};
+export type PersonalTailnetSession={origin:string;token:string;expiresAt:number;agentStreamEnabled?:boolean;agentPlanEnabled?:boolean};
 export class PersonalModelUnavailable extends Error {
   constructor(){super('Private Compass model unavailable.');this.name='PersonalModelUnavailable';}
 }
@@ -50,7 +50,7 @@ export async function acquirePersonalTailnetSession(origin:string,fetchImpl:type
      info.readOnly!==true||info.agentMode!=='always-on'||
      info.expiresInSeconds!==SESSION_SECONDS||typeof info.token!=='string'||!TOKEN.test(info.token))
     throw Error('Untrusted Personal session.');
-  return {origin:clean,token:info.token,expiresAt:Date.now()+SESSION_SECONDS*1000,agentStreamEnabled:info.agentStreamEnabled===true};
+  return {origin:clean,token:info.token,expiresAt:Date.now()+SESSION_SECONDS*1000,agentStreamEnabled:info.agentStreamEnabled===true,...(info.agentPlanEnabled===true?{agentPlanEnabled:true}:{})};
 }
 export async function sendPersonalTailnetAgent(
   session:PersonalTailnetSession,query:string,financialContext?:unknown,

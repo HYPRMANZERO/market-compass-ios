@@ -8,6 +8,7 @@ import { ArrowRight, Plus, BrainCircuit, CircleHelp, LockKeyhole, Mic, MicOff, R
 import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compassCommands';
 import {canAnswerInstantly} from '@/lib/instantCompassRouting';
 import {readAgentStream} from '@/lib/agentStreamBrowser.mjs';
+import {planRequestBody,readPlanPreview} from '@/lib/agentPlanPreview';
 import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
@@ -190,6 +191,7 @@ export default function VoiceAssistant({
   const [connection, setConnection] = useState<ConnectionStatus>('not-configured');
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [streamAvailable, setStreamAvailable] = useState(false);
+  const [planAvailable, setPlanAvailable] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [provisional,setProvisional]=useState('');
@@ -215,6 +217,7 @@ export default function VoiceAssistant({
   const probeSerial = useRef(0);
   const sendRef = useRef<(text: string) => void>(() => {});
   const connected = tailnetConnected || (deviceChoice==='auto' && settings.enabled && connection === 'connected');
+  const planEnabled=connected&&(tailnetConnected?personalTailnetSession?.agentPlanEnabled===true:planAvailable);
   const modelUnavailable=(deviceChoice==='auto'&&connection==='model-unavailable')||personalTailnetStatus==='model-unavailable';
   const add = (source: Message['source'], text: string, link?:Message['link']) => setMessages(old => [...old, {
     id: crypto.randomUUID(), source, text, ...(link?{link}:{}),
@@ -360,7 +363,7 @@ export default function VoiceAssistant({
   // Reconnect after every vault unlock, and on visibility/network changes.
   // A failed connection does not discard or disable the encrypted settings.
   useEffect(() => {
-    setStreamAvailable(false);
+    setStreamAvailable(false);setPlanAvailable(false);
     if (!settings.enabled) {
       setConnection(settings.url ? 'paused' : 'not-configured');
       setConnectionMessage('');
@@ -419,7 +422,7 @@ export default function VoiceAssistant({
           const why = 'reason' in payload && typeof payload.reason === 'string'
             ? payload.reason : 'The configured Compass model is not available.';
           if (active && probeSerial.current === id) {
-            setStreamAvailable(false);
+            setStreamAvailable(false);setPlanAvailable(false);
             setConnection('model-unavailable');
             setConnectionMessage(why);
           }
@@ -427,6 +430,7 @@ export default function VoiceAssistant({
         }
         if (!active || probeSerial.current !== id) return;
         setStreamAvailable('agentStreamEnabled' in payload && payload.agentStreamEnabled === true);
+        setPlanAvailable('agentPlanEnabled' in payload && payload.agentPlanEnabled===true);
         setConnection('connected');
         setConnectionMessage('Private desktop AI connected. Reconnection is automatic while the app is open and unlocked.');
       } catch (err) {
@@ -707,6 +711,43 @@ export default function VoiceAssistant({
     active.controller.abort();
     setProvisional('');setBusy(false);
     setStatus('Response stopped. No action executed. Queued questions remain saved.');
+  }
+
+  // The owner explicitly requests a metadata-only plan; do not append a chat
+  // message, send financial summaries, call the model or replay on failure.
+  async function previewCurrentPlan(){
+    const prompt=query.trim();
+    if(!planEnabled||!prompt||prompt.length>500||busy||listening||activeGeneration.current)return;
+    const tailnet=tailnetConnected&&personalTailnetSession!==null;
+    const url=tailnet?personalTailnetSession.origin:privateTailnetOrigin(settings.url);
+    const bearer=tailnet?personalTailnetSession.token:settings.token;
+    if(!url||!bearer)return;
+    const id=++messageSerial.current;
+    const controller=new AbortController();
+    activeGeneration.current={id,controller};setBusy(true);setOptionsOpen(false);
+    setStatus('Preparing read-only plan…');
+    const timer=window.setTimeout(()=>controller.abort(),15000);
+    try{
+      const res=await fetch(url+(tailnet?'/api/personal/agent/run':'/api/agent/run'),{
+        method:'POST',mode:'cors',credentials:url===window.location.origin?'same-origin':'omit',
+        cache:'no-store',redirect:'error',signal:controller.signal,
+        headers:{Authorization:`Bearer ${bearer}`,'Content-Type':'application/json'},
+        body:planRequestBody(prompt),
+      });
+      if(messageSerial.current!==id||controller.signal.aborted)return;
+      if(!res.ok)throw Error('Plan unavailable');
+      const plan=readPlanPreview(await res.json());
+      if(messageSerial.current!==id||controller.signal.aborted)return;
+      setStatus(plan.approvalRequired?'Plan only: approval required. No execution is available.':
+        plan.labels.length?'Proposed local reads: '+plan.labels.join(' → ')+'. No source read or action executed.':
+        'No eligible local read steps. No source read or action executed.');
+    }catch{
+      if(messageSerial.current===id)setStatus('Plan preview unavailable. Your draft is unchanged; nothing was executed or resent.');
+    }finally{
+      window.clearTimeout(timer);
+      if(activeGeneration.current?.id===id)activeGeneration.current=null;
+      if(messageSerial.current===id)setBusy(false);
+    }
   }
 
   async function askDesktop(prompt: string, id: number, queuedId?:string) {
@@ -1248,6 +1289,7 @@ export default function VoiceAssistant({
               className="grid h-10 w-10 place-items-center rounded-lg border border-border"><X size={18}/></button>
           </div>
           <CompassQuickActions edition={currentAssistantEdition()} onAction={runCompassAction}/>
+          {planEnabled&&<div className="px-3 py-2"><button type="button" onClick={()=>void previewCurrentPlan()} disabled={!query.trim()||busy||listening} aria-label="Preview current draft plan" className="min-h-10 w-full rounded-lg border border-border px-3 text-xs font-semibold disabled:opacity-40">Preview current draft plan</button><p className="mt-1 text-[10px] text-muted-foreground">Sends only your draft text to your private Core; no records are read or changed.</p></div>}
           <details className="mc-chat-advanced" aria-label="Additional Compass settings">
             <summary>Advanced settings, connections and history</summary>
             <div className="space-y-3 px-2 pb-3">
