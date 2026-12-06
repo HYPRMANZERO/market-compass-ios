@@ -20,7 +20,7 @@ import {
 import { personalSessionActive,PersonalModelUnavailable,type PersonalTailnetSession } from '@/lib/personalTailnetAuto';
 import { approvedPersonalHosts,acquireAvailablePersonalNode } from '@/lib/personalTailnetFailover';
 import {
-  approvedPersonalDevices,selectedPersonalHosts,probeApprovedPersonalDevices,
+  approvedPersonalDevices,selectedPersonalHosts,probeApprovedPersonalDevices,orderAvailableDevices,type DeviceSample,
   interpretPersonalDeviceCommand,type PersonalDeviceChoice,type PersonalDeviceStatus
 } from '@/lib/personalDeviceRoster';
 import { validateDesktopAiSettings, type DesktopAiSettings } from '@/lib/desktopAiSettings';
@@ -172,6 +172,7 @@ export default function VoiceAssistant({
       return saved==='primary'||saved==='standby'?saved:'auto';
     }catch{return 'auto';}
   });
+  const deviceSamples=useRef<DeviceSample[]>([]);
   const tailnetDevices=approvedPersonalDevices(tailnetHosts);
   const tailnetConnectHosts=selectedPersonalHosts(tailnetHosts,deviceChoice);
   const tailnetConnectKey=tailnetConnectHosts.join('|');
@@ -277,7 +278,8 @@ export default function VoiceAssistant({
       if(Date.now()+90000<renewAt)return;
       checking=true;setPersonalTailnetStatus(previous=>previous==='connected'?previous:'checking');
       try{
-        const session=await acquireAvailablePersonalNode(tailnetConnectHosts);
+        const order=deviceChoice==='auto'?orderAvailableDevices(tailnetConnectHosts,deviceSamples.current,Date.now()):tailnetConnectHosts;
+        const session=await acquireAvailablePersonalNode(order);
         if(live){
           renewAt=session.expiresAt;
           setPersonalTailnetSession(session);setPersonalTailnetStatus('connected');
@@ -313,8 +315,9 @@ export default function VoiceAssistant({
       }
       checking=true;
       try{
-        const report=await probeApprovedPersonalDevices(tailnetHosts);
-        if(live)setDeviceStatuses(report);
+        const samples:DeviceSample[]=[];
+        const report=await probeApprovedPersonalDevices(tailnetHosts,fetch,sample=>samples.push(sample));
+        if(live){deviceSamples.current=samples;setDeviceStatuses(report);}
       }catch{
         if(live)setDeviceStatuses({});
       }finally{checking=false;}
@@ -1490,7 +1493,7 @@ export default function VoiceAssistant({
           aria-pressed={deviceChoice==='auto'}
           onClick={()=>selectPersonalDevice('auto')}
           className="min-h-11 w-full rounded-xl border border-border bg-background px-3 text-left text-[12px] font-semibold disabled:opacity-40">
-          Automatic: primary, then approved standby {deviceChoice==='auto'?'(selected)':''}
+          Automatic: prefer a ready, responsive approved device {deviceChoice==='auto'?'(selected)':''}
         </button>
         {tailnetDevices.map(device=><div key={device.id}
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background p-3">
