@@ -354,6 +354,27 @@ async function main(){
       Math.abs(compactHome.closed-compactHome.rowHeight)<=2&&compactHome.scrollable&&compactHome.closedAgain&&
       Math.abs(compactHome.restoredHeight-compactHome.pageHeight)<=3&&compactHome.focusRestored&&!compactHome.overflow,
       'Home secondary report must open in a separate full-screen detail and restore parent: '+JSON.stringify(compactHome));
+    assert.equal(await tab.invoke(()=>!!document.querySelector('#mc-home-upload #mc-financial-files')),false,'Home importer must remain lazy');
+    await tab.invoke(()=>document.querySelector('#mc-home-upload button.mc-section-link').click());
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('#mc-home-upload dialog[open] input[type="file"]')),'Home dedicated upload screen mounts importer');
+    const uploadClose=await tab.invoke(async function(){
+      const dialog=document.querySelector('#mc-home-upload dialog');
+      const trigger=document.querySelector('#mc-home-upload button.mc-section-link');
+      const bounds=dialog.getBoundingClientRect();
+      const original=window.confirm;
+      try{
+        window.confirm=()=>false;
+        dialog.querySelector('[data-section-back]').click();
+        const refused=dialog.open;
+        window.confirm=()=>true;
+        dialog.querySelector('[data-section-back]').click();
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {refused,closed:!dialog.open,focusRestored:document.activeElement===trigger,
+          fullscreen:Math.abs(bounds.width-innerWidth)<=3&&Math.abs(bounds.height-innerHeight)<=3};
+      }finally{window.confirm=original;}
+    });
+    assert.ok(uploadClose.refused&&uploadClose.closed&&uploadClose.focusRestored&&uploadClose.fullscreen,'Home upload retains explicit close confirmation and full-screen layout: '+JSON.stringify(uploadClose));
+    await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){

@@ -211,6 +211,10 @@ export default function MobileOverview({
               </span>
             </>}>
             <div className="mc-account-details row g-2">
+              <div className="col-12">
+                <span>Saved balance · Not bank verified</span>
+                <strong>{balance===null?'Not entered':money(balance,currency)}</strong>
+              </div>
               <div className="col-6">
                 <span>Annual rate</span>
                 <strong>{apr===null?'Not entered':`${apr}%`}</strong>
