@@ -329,6 +329,19 @@ async function main(){
     assert.deepEqual(primaryLabels,['Home','Spend','AI','Menu'],'exact primary mobile navigation order');
     assert.equal(ui.privacyText,true,'clear offline, manual-entry boundary must remain');
     await assertDocumentScrolling(tab,'Home on a 390px iPhone-sized viewport');
+    const compactHome=await tab.invoke(async function(){
+      const sections=[...document.querySelectorAll('[data-testid="compact-section"]')].filter(x=>x.getBoundingClientRect().height>0);
+      const selected=sections.find(x=>x.querySelector('summary')?.textContent.includes('Accounts and evidence'));
+      if(!selected)throw Error('Compact accounts section missing');
+      const closed=selected.getBoundingClientRect().height;
+      const initial=sections.every(x=>!x.open);
+      selected.querySelector('summary').click();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const expanded=selected.getBoundingClientRect().height;
+      selected.querySelector('summary').click();
+      return {initial,closed,expanded,closedAgain:!selected.open,overflow:document.documentElement.scrollWidth>innerWidth+1};
+    });
+    assert.ok(compactHome.initial&&compactHome.closed<100&&compactHome.expanded>compactHome.closed+20&&compactHome.closedAgain&&!compactHome.overflow,'compact Home disclosures retain accessible details: '+JSON.stringify(compactHome));
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
@@ -646,6 +659,14 @@ async function main(){
         abort(){window.__mcVoiceMock.aborts++;this.onresult?.({results:[{0:{transcript:'Cancelled synthetic draft'},isFinal:true}]});this.onend?.();}
       };
     });
+    // Synthetic screen chooser: no real window, frame or audio is captured.
+    await tab.invoke(function(){
+      window.__mcWindowMock={calls:0,stops:0,options:null,resolve:null};
+      Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async options=>{
+        const m=window.__mcWindowMock;m.calls++;m.options=options;
+        return await new Promise(resolve=>{m.resolve=()=>{const track={label:'Synthetic Test Window',stop:()=>m.stops++};resolve({getVideoTracks:()=>[track],getTracks:()=>[track]});};});
+      }});
+    });
     // Desktop AI retains the desktop sidebar and uses the remaining viewport.
     await tab.invoke(function(){
       const link=document.querySelector('[data-testid="link-nav-local-assistant"]')||
@@ -700,9 +721,29 @@ async function main(){
       await waitFor(()=>tab.invoke(()=>window.__mcVoiceMock.aborts===1&&document.querySelector('.mc-composer-input')?.value===''),'focus loss cancels and suppresses stale results');
       assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before,'cancel must not send');
       console.log('PASS: desktop push-to-talk draft, no automatic send, draft protection and focus-loss cancellation');
+      assert.equal(await tab.invoke(()=>window.__mcWindowMock.calls),0,'screen chooser must never open automatically');
+      await click(tab,'Choose window name');
+      await waitFor(()=>tab.invoke(()=>window.__mcWindowMock.calls===1),'explicit window selection');
+      assert.equal(await tab.invoke(()=>window.__mcWindowMock.options.audio),false,'no audio capture');
+      await tab.invoke(()=>window.__mcWindowMock.resolve());
+      await expectText(tab,'Synthetic Test Window','selected name visible');
+      assert.equal(await tab.invoke(()=>window.__mcWindowMock.stops),1,'display track stops immediately');
+      assert.equal(await tab.invoke(()=>document.querySelector('.mc-composer-input').value),'','window name must not enter draft without confirmation');
+      await click(tab,'Discard');
+      await waitFor(()=>tab.invoke(()=>!document.querySelector('[aria-label="Optional window context"]').textContent.includes('Synthetic Test Window')),'discard name');
+      await click(tab,'Choose window name');
+      await waitFor(()=>tab.invoke(()=>window.__mcWindowMock.calls===2),'second window selection');
+      await tab.invoke(()=>window.__mcWindowMock.resolve());
+      await click(tab,'Add name to draft');
+      await waitFor(()=>tab.invoke(()=>document.querySelector('.mc-composer-input').value==='Window: Synthetic Test Window'),'explicit name added to editable draft');
+      assert.equal(await tab.invoke(()=>window.__mcWindowMock.stops),2);
+      assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before,'window context never auto-sends');
+      await tab.invoke(()=>{const f=document.querySelector('.mc-composer-input');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(f,'');f.dispatchEvent(new Event('input',{bubbles:true}));});
+      console.log('PASS: explicit display name consent, immediate track stop, discard and editable draft');
     }else{
       await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
       assert.equal(await tab.invoke(()=>window.__mcVoiceMock.starts),0,'Finance must not enable Personal shortcut');
+      assert.equal(await tab.invoke(()=>!!document.querySelector('[aria-label="Optional window context"]')),false,'Finance must not expose Personal display chooser');
     }
     await tab.invoke(function(){document.querySelector('[data-testid="link-nav-overview"]')?.click();});
     await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');

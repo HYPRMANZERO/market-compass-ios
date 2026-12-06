@@ -1,3 +1,4 @@
+import WindowContext from './WindowContext';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {ReactNode} from 'react';
 import CompassQuickActions from '@/components/CompassQuickActions';
@@ -1586,6 +1587,11 @@ export default function VoiceAssistant({
         </section>
     )}
       <div className="mc-chat-composer-wrap border-t border-border p-3">
+        {!financeEdition && <WindowContext disabled={busy || listening} remaining={500-query.length-(query ? 1 : 0)}
+          append={text => setQuery(current => {
+            const draft = current ? current + '\n' + text : text;
+            return draft.length <= 500 ? draft : current;
+          })} />}
         <form className="mc-assistant-composer grid grid-cols-[52px_minmax(0,1fr)_52px] items-end gap-2" onSubmit={event => { event.preventDefault(); submit(query); }}>
           <button type="button" aria-label="Open Compass actions" aria-controls="mc-chat-tools-drawer" aria-expanded={optionsOpen}
             onClick={()=>setOptionsOpen(open=>!open)} className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px] border border-border bg-background text-foreground">

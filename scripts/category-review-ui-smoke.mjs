@@ -160,6 +160,13 @@ try{
   await wait(()=>js(()=>document.querySelector('#mc-expense-form input[maxlength="100"]')?.value===''),'reset after save '+(i+1));
  }
  const container='[aria-label="Review uncategorized saved payments"]';
+ assert.equal(await js(sel=>{
+  const review=document.querySelector(sel),group=review?.closest('details.mc-compact-section');
+  if(!group||group.open)return false;
+  const summary=group.querySelector(':scope > summary');
+  if(!summary)return false;
+  summary.click();return group.open;
+ },container),true,'category review remains reachable through its compact disclosure');
  await click(container+' [aria-label="Scan saved payments for categories"]');
  await wait(()=>js(sel=>{
   const text=document.querySelector(sel)?.innerText||'';
