@@ -5,6 +5,9 @@
  * loopback gateway on every request. Browser bearer is held in memory only.
  */
 export type PersonalTailnetSession={origin:string;token:string;expiresAt:number;agentStreamEnabled?:boolean};
+export class PersonalModelUnavailable extends Error {
+  constructor(){super('Private Compass model unavailable.');this.name='PersonalModelUnavailable';}
+}
 const TOKEN=/^[A-Za-z0-9_-]{60,200}$/;
 const ORIGIN=/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/;
 const SESSION_SECONDS=900;
@@ -32,7 +35,14 @@ export async function acquirePersonalTailnetSession(origin:string,fetchImpl:type
     method:'GET',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',
     referrerPolicy:'no-referrer'
   });
-  if(!response.ok)throw Error('Tailnet is offline, denied or private Compass is not ready.');
+  if(!response.ok){
+    // The pinned loopback relay reports this exact status only after owner identity is verified.
+    if(response.status===503){
+      const failure=await response.json().catch(()=>null);
+      if(failure?.error==='model_unavailable')throw new PersonalModelUnavailable();
+    }
+    throw Error('Tailnet is offline, denied or private Compass is not ready.');
+  }
   const data:unknown=await response.json();
   if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Untrusted Personal session.');
   const info=data as Record<string,unknown>;

@@ -16,7 +16,7 @@ import { privateTailnetOrigin } from '@/lib/privateTailnetUrl';
 import {
   CASHFLOW_REVIEW_QUESTION,describeLocalCashflowReview,isCashflowReviewHandoff
 } from '@/lib/cashflowReviewHandoff';
-import { personalSessionActive,type PersonalTailnetSession } from '@/lib/personalTailnetAuto';
+import { personalSessionActive,PersonalModelUnavailable,type PersonalTailnetSession } from '@/lib/personalTailnetAuto';
 import { approvedPersonalHosts,acquireAvailablePersonalNode } from '@/lib/personalTailnetFailover';
 import {
   approvedPersonalDevices,selectedPersonalHosts,probeApprovedPersonalDevices,
@@ -39,6 +39,7 @@ type RecognitionResult = { 0: { transcript: string }; isFinal: boolean };
 type RecognitionEvent = { results: ArrayLike<RecognitionResult>; resultIndex: number };
 type RecognitionError = { error: string };
 type BrowserRecognition = {
+  processLocally?: boolean;
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
   onresult: ((event: RecognitionEvent) => void) | null;
   onerror: ((event: RecognitionError) => void) | null;
@@ -82,7 +83,7 @@ type LunoStatus = {
   wallets?:{asset:string;balance:number;reserved:number;available:number;currencyUnit:string}[];
 };
 
-type ConnectionStatus = 'not-configured' | 'paused' | 'checking' | 'connected' | 'offline';
+type ConnectionStatus = 'model-unavailable' | 'not-configured' | 'paused' | 'checking' | 'connected' | 'offline';
 type Props = {
   context: CompassCommandContext;
   recordingEntries:ExpenseEntry[];
@@ -177,7 +178,7 @@ export default function VoiceAssistant({
   const [deviceProbeNonce,setDeviceProbeNonce]=useState(0);
   const preferredTailnet=tailnetConnectHosts[0]||null;
   const [personalTailnetSession,setPersonalTailnetSession]=useState<PersonalTailnetSession|null>(null);
-  const [personalTailnetStatus,setPersonalTailnetStatus]=useState<'checking'|'connected'|'offline'>('checking');
+  const [personalTailnetStatus,setPersonalTailnetStatus]=useState<'checking'|'connected'|'offline'|'model-unavailable'>('checking');
   const [tailnetRetryNonce,setTailnetRetryNonce]=useState(0);
   const tailnetConnected=tailnetConnectHosts.includes(personalTailnetSession?.origin||'') &&
     personalSessionActive(personalTailnetSession,personalTailnetSession?.origin||null);
@@ -212,6 +213,7 @@ export default function VoiceAssistant({
   const probeSerial = useRef(0);
   const sendRef = useRef<(text: string) => void>(() => {});
   const connected = tailnetConnected || (deviceChoice==='auto' && settings.enabled && connection === 'connected');
+  const modelUnavailable=(deviceChoice==='auto'&&connection==='model-unavailable')||personalTailnetStatus==='model-unavailable';
   const add = (source: Message['source'], text: string, link?:Message['link']) => setMessages(old => [...old, {
     id: crypto.randomUUID(), source, text, ...(link?{link}:{}),
   }].slice(-35));
@@ -255,7 +257,9 @@ export default function VoiceAssistant({
     messageSerial.current++;
     activeGeneration.current?.controller.abort();
     activeGeneration.current=null;
-    try { microphone.current?.abort(); } catch { /* Recognition already stopped. */ }
+    const recognition = microphone.current;
+    microphone.current = null;
+    try { recognition?.abort(); } catch { /* Recognition already stopped. */ }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
 
@@ -277,8 +281,8 @@ export default function VoiceAssistant({
           renewAt=session.expiresAt;
           setPersonalTailnetSession(session);setPersonalTailnetStatus('connected');
         }
-      }catch{
-        if(live){renewAt=0;setPersonalTailnetSession(null);setPersonalTailnetStatus('offline');}
+      }catch(error){
+        if(live){renewAt=0;setPersonalTailnetSession(null);setPersonalTailnetStatus(error instanceof PersonalModelUnavailable?'model-unavailable':'offline');}
       }finally{checking=false;}
     }
     const visible=()=>{if(document.visibilityState==='visible')void check();};
@@ -410,7 +414,12 @@ export default function VoiceAssistant({
         if (!('modelAvailable' in payload) || payload.modelAvailable !== true) {
           const why = 'reason' in payload && typeof payload.reason === 'string'
             ? payload.reason : 'The configured Compass model is not available.';
-          throw Error(why);
+          if (active && probeSerial.current === id) {
+            setStreamAvailable(false);
+            setConnection('model-unavailable');
+            setConnectionMessage(why);
+          }
+          return;
         }
         if (!active || probeSerial.current !== id) return;
         setStreamAvailable('agentStreamEnabled' in payload && payload.agentStreamEnabled === true);
@@ -850,7 +859,7 @@ export default function VoiceAssistant({
           ?'Approved Compass Core devices: '+tailnetDevices.map(device=>
             device.name+' ('+(tailnetConnected&&personalTailnetSession?.origin===device.origin
               ?'connected':deviceStatuses[device.origin]==='ready'
-                ?'private AI ready':deviceStatuses[device.origin]==='unreachable'
+                ?'private AI ready':deviceStatuses[device.origin]==='model-unavailable'?'gateway reachable; model unavailable':deviceStatuses[device.origin]==='unreachable'
                   ?'unreachable or not authorized':'not yet checked')+')').join(', ')+
             '. Say Connect to HYPRBOX, Connect to HYPRSLAP, or Use automatic failover.'
           :'No approved Compass Core devices are configured.';
@@ -941,36 +950,142 @@ export default function VoiceAssistant({
   const reviewedQueue=queuedReadOnlyQuestions.map(validateQueuedQuestion)
     .filter((x):x is QueuedReadOnlyQuestion=>x!==null);
 
-  function toggleMic() {
-    if (listening) { microphone.current?.stop(); setListening(false); return; }
+  function startMic(hold = false) {
+    if (busy || microphone.current) return false;
+    if (!financeEdition && query.trim()) { setStatus('Send or clear the existing draft before dictating.'); return false; }
     const win = window as RecognitionWindow;
     const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!Ctor) { setStatus('Use the keyboard microphone or type a question.'); return; }
+    if (!Ctor) {
+      setStatus('Use keyboard dictation or type a question.');
+      return false;
+    }
     try {
       if (voiceAvailable()) window.speechSynthesis.cancel();
       const recognition = new Ctor();
-      recognition.lang = 'en-ZA'; recognition.interimResults = false;
-      recognition.continuous = false; recognition.maxAlternatives = 1;
+      if (!financeEdition) {
+        if (typeof recognition.processLocally !== 'boolean') {
+          setStatus('On-device dictation is unavailable in this browser. You can still type a question.');
+          return false;
+        }
+        recognition.processLocally = true;
+      }
+      recognition.lang = 'en-ZA';
+      recognition.interimResults = false;
+      recognition.continuous = hold;
+      recognition.maxAlternatives = 1;
+      let transcript = '';
       recognition.onresult = event => {
-        const spoken = Array.from(event.results).map(result => result[0]?.transcript ?? '').join(' ').trim();
-        if (spoken) { setQuery(spoken); sendRef.current(spoken); }
+        if (microphone.current !== recognition) return;
+        const spoken = Array.from(event.results)
+          .filter(result => result.isFinal)
+          .map(result => result[0]?.transcript ?? '').join(' ').trim();
+        if (!spoken) return;
+        if (financeEdition) {
+          setQuery(spoken);
+          sendRef.current(spoken);
+        } else {
+          transcript = spoken.slice(0, 500);
+        }
       };
       recognition.onerror = err => {
+        if (microphone.current !== recognition) return;
+        microphone.current = null;
         setListening(false);
-        const explanation: Record<string,string> = {
-          'not-allowed': 'Microphone permission denied. Allow it in Safari settings, or use keyboard dictation.',
-          'service-not-allowed': 'Browser speech services are blocked. You can dictate with the iPhone keyboard.',
-          network: 'Browser speech recognition may require internet. Typed commands remain offline.',
-          'no-speech': 'No speech detected; try again.',
+        const explanation: Record<string, string> = {
+          'not-allowed': 'Microphone permission denied. Check your browser or device settings.',
+          'service-not-allowed': 'Browser speech services are blocked. Try your device keyboard.',
+          network: financeEdition
+            ? 'Browser speech recognition may require internet. Typed commands remain available.'
+            : 'On-device recognition could not start. You can still type a question.',
+          'language-not-supported': 'On-device recognition needs an installed language pack. You can still type a question.',
+          'no-speech': 'No speech detected. Try again.',
         };
-        setStatus(explanation[err.error] ?? `Speech recognition unavailable: ${err.error}`);
+        setStatus(explanation[err.error] ?? 'Speech recognition is unavailable.');
       };
-      recognition.onend = () => { setListening(false); microphone.current = null; };
+      recognition.onend = () => {
+        if (microphone.current !== recognition) return;
+        microphone.current = null;
+        setListening(false);
+        if (transcript) {
+          setQuery(transcript);
+          setStatus('Review your transcript before sending.');
+        } else {
+          setStatus(current => (current.startsWith('Listening') || current === 'Finishing transcription.') ? 'Microphone off.' : current);
+        }
+      };
       microphone.current = recognition;
-      recognition.start(); setListening(true);
-      setStatus('Listening… browser speech recognition may require an external service.');
-    } catch (err) { setListening(false); setStatus(explainError(err)); }
+      recognition.start();
+      setListening(true);
+      setStatus(financeEdition ? 'Listening. Browser speech recognition may use an external service.' : 'Listening on this device.');
+      return true;
+    } catch (err) {
+      microphone.current = null;
+      setListening(false);
+      setStatus(explainError(err));
+      return false;
+    }
   }
+
+  function cancelMic() {
+    const recognition = microphone.current;
+    if (!recognition) return;
+    microphone.current = null;
+    try { recognition.abort(); } catch { /* Browser already ended the capture. */ }
+    setListening(false);
+    setStatus('Recording cancelled.');
+  }
+
+  function finishMic() {
+    const recognition = microphone.current;
+    if (!recognition) return;
+    try {
+      recognition.stop();
+      setStatus('Finishing transcription.');
+    } catch {
+      cancelMic();
+    }
+  }
+
+  function toggleMic() {
+    if (microphone.current) finishMic();
+    else startMic();
+  }
+
+  const micControls = useRef({ startMic, cancelMic, finishMic });
+  micControls.current = { startMic, cancelMic, finishMic };
+
+  useEffect(() => {
+    if (financeEdition || !recognitionSupported) return;
+    let held = false;
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && microphone.current) {
+        held = false;
+        micControls.current.cancelMic();
+        return;
+      }
+      if (event.code !== 'Space' || !event.altKey || !event.shiftKey ||
+          event.ctrlKey || event.metaKey || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat && !held) held = micControls.current.startMic(true);
+    };
+    const keyUp = (event: KeyboardEvent) => {
+      if (!held || !['Space', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight'].includes(event.code)) return;
+      held = false;
+      micControls.current.finishMic();
+    };
+    const blur = () => {
+      held = false;
+      if (microphone.current) micControls.current.cancelMic();
+    };
+    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keyup', keyUp);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', keyDown);
+      window.removeEventListener('keyup', keyUp);
+      window.removeEventListener('blur', blur);
+    };
+  }, [financeEdition, recognitionSupported]);
 
   function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1052,7 +1167,7 @@ export default function VoiceAssistant({
         <span className="fin-hdr-title block truncate">{financeEdition?'Compass Advisor':'Compass Personal'}</span>
         <span role="status" aria-live="polite" className="fin-hdr-meta" title={connected?'Compass connected':connectionMessage||'Compass private AI connection status'}>
           <span className={connected?'fin-hdr-dot is-online':'fin-hdr-dot is-offline'} aria-hidden="true"/>
-          <span className="min-w-0 max-w-[52vw] truncate sm:max-w-none">{connected?'Connected':connection==='checking'?'Connecting':'Private link unavailable'}</span>
+          <span className="min-w-0 max-w-[52vw] truncate sm:max-w-none">{connected?'Connected':modelUnavailable?'Private gateway reachable · model unavailable':connection==='checking'||(tailnetConnectHosts.length>0&&personalTailnetStatus==='checking')?'Connecting':'Private link unavailable'}</span>
         </span>
       </span>
       <button ref={optionsTrigger} type="button" aria-label="Toggle Compass tools" aria-controls="mc-chat-tools-drawer" aria-expanded={optionsOpen} onClick={()=>setOptionsOpen(open=>!open)}
@@ -1383,7 +1498,7 @@ export default function VoiceAssistant({
             <span role="status" className="mt-1 block text-[11px] text-muted-foreground">
               {tailnetConnected&&personalTailnetSession?.origin===device.origin
                 ?'Connected and model verified'
-                :deviceStatuses[device.origin]==='ready'?'Private AI ready; not selected'
+                :deviceStatuses[device.origin]==='ready'?'Private AI ready; not selected':deviceStatuses[device.origin]==='model-unavailable'?'Private gateway reachable; model unavailable'
                   :deviceStatuses[device.origin]==='unreachable'
                     ?'Unreachable, offline or access denied':'Checking private availability'}
             </span>
@@ -1400,11 +1515,11 @@ export default function VoiceAssistant({
         </button>
       </section>}
       {!financeEdition && publicPagesEdition && <p role="status" className="mt-2 text-[12px] leading-5 text-muted-foreground">
-        {tailnetConnected?'Private Personal agent connected through Tailscale.':preferredTailnet?'Private model needs an owner-authorized Tailscale connection on this iPhone. Internet access alone is not enough. Reconnection retries when the private network becomes reachable.':'Tailscale host provisioning pending. The original PWA remains usable offline.'}
+        {tailnetConnected?'Private Personal agent connected through Tailscale.':personalTailnetStatus==='model-unavailable'?'The private gateway is reachable, but its model is unavailable. Offline commands still work.':preferredTailnet?'Private model needs an owner-authorized Tailscale connection on this iPhone. Internet access alone is not enough. Reconnection retries when the private network becomes reachable.':'Tailscale host provisioning pending. The original PWA remains usable offline.'}
       </p>}
       <div role="status" className="mt-3 rounded-xl bg-muted/70 p-3 text-[12px] leading-5">
         <div className="flex items-center gap-2 font-semibold"><span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : connection === 'checking' ? 'bg-amber-500' : 'bg-muted-foreground'}`}/>
-          {connected ? 'Desktop model available' : connection === 'checking' ? 'Checking desktop…' : settings.enabled ? 'Desktop temporarily unavailable' : 'Desktop connection not active'}
+          {connected ? 'Desktop model available' : connection === 'checking' ? 'Checking desktop…' : modelUnavailable ? 'Private gateway reachable · model unavailable' : settings.enabled ? 'Desktop temporarily unavailable' : 'Desktop connection not active'}
         </div>
         {connectionMessage && <p className="mt-1 text-muted-foreground">{connectionMessage}</p>}
       </div>
@@ -1489,6 +1604,13 @@ export default function VoiceAssistant({
             </button>}
         </form>
         <p id="mc-composer-hint" className="mc-composer-hint mt-2 text-[10px] leading-4 text-muted-foreground">Enter to send · Shift+Enter for a new line</p>
+        {!financeEdition && recognitionSupported && (
+          <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
+            <span className="hidden md:inline">Hold Alt + Shift + Space while Compass is focused. Release to review. </span>
+            Dictation uses on-device recognition when supported by your browser.
+            {listening && <button type="button" className="ml-1 underline" onClick={cancelMic}>Cancel recording</button>}
+          </p>
+        )}
         {!recognitionSupported && <p className="mt-1 text-[10px] leading-4 text-muted-foreground">Use your device keyboard microphone to dictate.</p>}
         {status && <p role="status" title={status} className="mc-composer-status mt-2 rounded-xl bg-muted/50 px-3 py-2 text-[11px] leading-5 text-muted-foreground">{status}</p>}
       </div>

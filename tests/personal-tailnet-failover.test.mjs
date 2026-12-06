@@ -73,3 +73,10 @@ test('duplicate or malformed candidate fails before any unwanted request',async(
   }),/Unapproved/);
   assert.equal(calls,1);
 });
+
+test('reachable unavailable primary still fails over and reports model outage if both fail',async()=>{
+ const down=()=>new Response(JSON.stringify({error:'model_unavailable'}),{status:503});
+ const session=await acquireAvailablePersonalNode([PRIMARY,BACKUP],async uri=>uri.startsWith(PRIMARY)?down():response());
+ assert.equal(session.origin,BACKUP);
+ await assert.rejects(acquireAvailablePersonalNode([PRIMARY,BACKUP],async uri=>uri.startsWith(PRIMARY)?down():{ok:false}),{name:'PersonalModelUnavailable'});
+});
