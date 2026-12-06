@@ -3,13 +3,13 @@
  * A PWA cannot enumerate private devices or make unauthenticated connections.
  * Status checks use the existing identity-verified, read-only session endpoint.
  */
-import {acquirePersonalTailnetSession,personalTailnetOrigin} from './personalTailnetAuto.ts';
+import {acquirePersonalTailnetSession,personalTailnetOrigin,PersonalModelUnavailable} from './personalTailnetAuto.ts';
 
 export type PersonalDeviceChoice='auto'|'primary'|'standby';
 export type ApprovedPersonalDevice={
   id:'primary'|'standby';name:string;origin:string;role:'Primary'|'Standby';
 };
-export type PersonalDeviceStatus='ready'|'unreachable';
+export type PersonalDeviceStatus='ready'|'unreachable'|'model-unavailable';
 
 export function approvedPersonalDevices(hosts:readonly string[]):ApprovedPersonalDevice[]{
   if(!Array.isArray(hosts)||hosts.length>2)return [];
@@ -51,8 +51,8 @@ export async function probeApprovedPersonalDevices(
       await acquirePersonalTailnetSession(device.origin,
         (url,options)=>fetchImpl(url,{...options,signal:controller.signal}));
       return [device.origin,'ready'] as const;
-    }catch{
-      return [device.origin,'unreachable'] as const;
+    }catch(error){
+      return [device.origin,error instanceof PersonalModelUnavailable?'model-unavailable':'unreachable'] as const;
     }finally{clearTimeout(timer);}
   }));
   return Object.fromEntries(statuses);

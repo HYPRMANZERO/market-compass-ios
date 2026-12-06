@@ -119,3 +119,9 @@ test('only a valid Personal session that unambiguously advertises streaming opts
     assert.equal(session.agentStreamEnabled,expected);
   }
 });
+
+test('only the exact authenticated gateway model error is classified as unavailable',async()=>{
+ await assert.rejects(acquirePersonalTailnetSession(HOST,async()=>new Response(JSON.stringify({error:'model_unavailable'}),{status:503})),{name:'PersonalModelUnavailable'});
+ await assert.rejects(acquirePersonalTailnetSession(HOST,async()=>new Response(JSON.stringify({error:'model_unavailable'}),{status:403})),/offline/);
+ await assert.rejects(acquirePersonalTailnetSession(HOST,async()=>new Response('bad gateway',{status:503})),/offline/);
+});

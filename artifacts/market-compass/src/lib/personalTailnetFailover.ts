@@ -3,7 +3,7 @@
  * nodes. Each host must independently run the model and Tailscale Serve.
  * No provider keys, account records or encrypted vault bytes are copied here.
  */
-import {personalTailnetOrigin,acquirePersonalTailnetSession,
+import {personalTailnetOrigin,acquirePersonalTailnetSession,PersonalModelUnavailable,
   type PersonalTailnetSession} from './personalTailnetAuto.ts';
 
 export function approvedPersonalHosts(
@@ -20,6 +20,7 @@ export async function acquireAvailablePersonalNode(
   if(!Array.isArray(orderedHosts)||orderedHosts.length<1||orderedHosts.length>2)
     throw Error('Only one primary and one approved standby are supported.');
   const attempted=new Set<string>();
+  let modelUnavailable=false;
   for(const host of orderedHosts){
     const validated=personalTailnetOrigin(host);
     if(validated!==host||attempted.has(host))throw Error('Unapproved failover host.');
@@ -37,7 +38,8 @@ export async function acquireAvailablePersonalNode(
           (url,options)=>fetchImpl(url,{...options,signal:controller.signal}));
         if(session.origin===host)return session;
       }finally{clearTimeout(timer);}
-    }catch{/* Only known, pinned hosts are eligible for fallback. */}
+    }catch(error){if(error instanceof PersonalModelUnavailable)modelUnavailable=true;/* Only pinned hosts may fail over. */}
   }
+  if(modelUnavailable)throw new PersonalModelUnavailable();
   throw Error('All private Compass AI nodes are unavailable.');
 }

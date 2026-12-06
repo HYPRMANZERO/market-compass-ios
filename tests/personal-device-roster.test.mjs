@@ -83,3 +83,8 @@ test('only the approved selection enum is session-persisted, never bearer or hos
   assert.match(code,/saved==='primary'\|\|saved==='standby'/);
   assert.doesNotMatch(code,/sessionStorage\.setItem\([^,]+,\s*personalTailnetSession/);
 });
+
+test('device roster distinguishes authenticated model outage from denied access',async()=>{
+ const result=await probeApprovedPersonalDevices([A,B],async uri=>new Response(JSON.stringify({error:'model_unavailable'}),{status:uri.startsWith(A)?503:403}));
+ assert.deepEqual(result,{[A]:'model-unavailable',[B]:'unreachable'});
+});
