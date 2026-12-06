@@ -671,6 +671,17 @@ function Panel({ children, className = '', title, action }: { children: ReactNod
   </IonCard>;
 }
 
+// Keep secondary information accessible without making each page a long dashboard.
+function CompactSection({title,summary,children}:{title:string;summary:string;children:ReactNode}){
+  return <details className="mc-compact-section group mb-3 rounded-2xl border border-border bg-card shadow-sm" data-testid="compact-section">
+    <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 text-left [&::-webkit-details-marker]:hidden">
+      <span className="min-w-0"><span className="block text-[13px] font-semibold">{title}</span><span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{summary}</span></span>
+      <ChevronDown size={17} className="shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true"/>
+    </summary>
+    <div className="min-w-0 space-y-3 border-t border-border p-3">{children}</div>
+  </details>;
+}
+
 function EmptyState({ icon: Icon, title, description, action }: { icon: typeof Search; title: string; description: string; action?: ReactNode }) {
   return <div className="flex min-h-[165px] flex-col items-center justify-center px-5 py-6 text-center sm:min-h-[205px] sm:py-9"><span className="grid h-11 w-11 place-items-center rounded-full bg-muted text-muted-foreground"><Icon size={19} strokeWidth={1.6} /></span><h3 className="mt-3 text-[13px] font-semibold">{title}</h3><p className="mt-1 max-w-[330px] text-[12px] leading-5 text-muted-foreground">{description}</p>{action && <div className="mt-4">{action}</div>}</div>;
 }
@@ -760,10 +771,11 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
     <FinancialPulseMini entries={entries} currency={data.currency}/>
       <div className="mb-5 hidden lg:block"><FinancialPulse entries={entries} documents={docs}
       currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/></div>
-    <FinancialSourceStatusPanel entries={entries} documents={docs}/>
     <HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]}
       settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]}
       budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/>
+    <CompactSection title="Accounts and evidence" summary="Source status, linked transactions and account review">
+    <FinancialSourceStatusPanel entries={entries} documents={docs}/>
     <AccountTransactionHistory accounts={data.accounts} entries={entries} currency={data.currency}
       onAssign={(id,accountId)=>setData(old=>old.accounts.some(account=>account.id===accountId)?{
         ...old,expenseEntries:old.expenseEntries.map(entry=>entry.id===id?{...entry,debtAccountId:accountId}:entry)
@@ -773,8 +785,9 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
       onCreate={account=>setData(old=>({...old,accounts:[
         ...old.accounts,{...account,id:crypto.randomUUID()}
       ]}))}/>
-    <HistoricalRecurringInsights documents={docs} entries={entries} currency={data.currency}/>
-    <div className="hidden lg:block">
+    </CompactSection>
+    <CompactSection title="Recurring history" summary="Review patterns across saved records"><HistoricalRecurringInsights documents={docs} entries={entries} currency={data.currency}/></CompactSection>
+    <div className="hidden lg:block"><CompactSection title="Workspace details" summary="Market feed, saved balances, order drafts and guidance">
     <PageIntro eyebrow="A clearer view, at your pace" title="Your compass" description="A quiet place to see what is known, what is estimated, and what still needs your attention." trailing={<div className="rounded-lg border border-border bg-card px-3.5 py-2.5 text-[11px] text-muted-foreground"><span className="mono mr-2 text-foreground">TODAY</span>{new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</div>} />
     <div className="grid gap-4 md:grid-cols-3">
       <div className="relative overflow-hidden rounded-xl bg-primary px-5 py-5 text-primary-foreground md:col-span-2 md:px-7 md:py-6">
@@ -802,7 +815,7 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
     <div className="mt-5 grid gap-4 sm:grid-cols-3">
       {[{ n: '01', title: 'Observe', text: 'Market data can be delayed, incomplete, or revised.' }, { n: '02', title: 'Compare', text: 'Debt scenarios are deterministic, based only on your inputs.' }, { n: '03', title: 'Decide', text: 'Nothing here sends an order or moves money.' }].map((item) => <div key={item.n} className="flex gap-4 border-t border-border pt-4"><span className="mono text-[10px] text-muted-foreground">{item.n}</span><div><div className="text-[12px] font-semibold">{item.title}</div><p className="mt-1 text-[11px] leading-5 text-muted-foreground">{item.text}</p></div></div>)}
     </div>
-    </div>
+    </CompactSection></div>
   </>;
 }
 
@@ -1023,6 +1036,7 @@ function Markets({ data, setData }: { data: WorkspaceData; setData: Dispatch<Set
           </div> : analysisError ? <div className="p-5"><div className="flex gap-2 text-[12px] font-semibold"><CircleAlert size={16} className="text-destructive" /> Analysis unavailable</div><p className="mt-2 text-[11px] leading-5 text-muted-foreground">Candle data is still available. Technical measures were not returned; retry the data request to recalculate.</p></div> : activeSeries.candles.length >= 5 ? <div className="p-5 text-[11px] leading-5 text-muted-foreground">Analysis will appear once the candle evaluation finishes.</div> : <EmptyState icon={Gauge} title="Not enough data to evaluate" description="At least five provider candles are needed for an analysis request." />}
         </Panel>
       </div>
+      <CompactSection title="Advanced market research" summary="Model evaluation, historical patterns and backtest tools">
       {activeAnalysis && <Panel className="mt-4" title="Model evaluation" action={<StatusTag tone={activeAnalysis.model.status === 'evaluated' ? 'good' : 'warn'}>{activeAnalysis.model.status.replace('_', ' ')}</StatusTag>}>
         <div className="grid gap-0 md:grid-cols-[1.15fr_1fr]">
           <div className="p-5 md:border-r md:border-border"><div className="text-[10px] uppercase tracking-[.15em] text-muted-foreground">Evaluation, not a forecast</div><p className="serif mt-3 text-[21px] leading-snug">{activeAnalysis.model.note}</p><div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[10px] text-muted-foreground"><span>{activeAnalysis.model.observations} observations</span><span>{activeAnalysis.model.folds} folds</span><span>Target: {activeAnalysis.model.target}</span></div></div>
@@ -1080,6 +1094,7 @@ function Markets({ data, setData }: { data: WorkspaceData; setData: Dispatch<Set
         </div> : <div className="p-5 text-[11px] leading-5 text-muted-foreground">Set the window lengths and run the replay. Nothing is simulated until you ask for it.</div>}
         {backtest && <div className="border-t border-border bg-muted/35 px-5 py-4"><div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground"><CircleAlert size={13} /> Caveats</div><ul className="space-y-1.5">{backtest.notes.map((note, index) => <li key={`${index}-${note}`} className="text-[11px] leading-5 text-muted-foreground">— {note}</li>)}</ul></div>}
       </Panel>}
+      </CompactSection>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/45 px-4 py-3"><p className="text-[10px] leading-5 text-muted-foreground">Technical indicators describe past prices; they do not predict outcomes or constitute advice.</p><ActionButton variant="quiet" onClick={addDraft}><Plus size={14} /> Create a local order draft</ActionButton></div>
     </>}
   </>;
@@ -1144,7 +1159,7 @@ function Debt({ data, setData }: { data: WorkspaceData; setData: Dispatch<SetSta
   const total = accounts.reduce((sum, a) => sum + (Number(a.balance) || 0), 0);
   return <>
     <PageIntro eyebrow="Plan with your own numbers" title="Debt payoff" description="Build a local payoff plan and prepare secure provider payment handoffs without connecting your bank accounts. No payments are initiated from this page." trailing={<div className="flex items-center gap-2 text-[10px] text-muted-foreground"><ShieldCheck size={14} /> Encrypted device workspace</div>} />
-    <FinancialReadinessChecklist data={data} />
+    <CompactSection title="Financial readiness" summary="Evidence and information needed for a reliable plan"><FinancialReadinessChecklist data={data} /></CompactSection>
     <form onSubmit={submit} className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,.65fr)]">
       <div className="space-y-4">
         <Panel title="Your accounts" action={<span className="mono text-[10px] text-muted-foreground">{accounts.length} / 50 saved</span>}>
@@ -1240,7 +1255,7 @@ function Debt({ data, setData }: { data: WorkspaceData; setData: Dispatch<SetSta
         <div className="rounded-xl border border-border bg-[hsl(41,80%,96%)] p-5"><div className="flex items-start gap-3"><CircleAlert className="mt-0.5 shrink-0 text-[hsl(32,90%,32%)]" size={17} /><div><div className="text-[11px] font-semibold">A calculation is not a promise</div><p className="mt-1.5 text-[10px] leading-5 text-muted-foreground">Actual payoff timing depends on your lender’s terms, payment timing, fees, and future rates. Keep an emergency reserve that fits your situation.</p></div></div></div>
       </div>
     </form>
-    <div className="mt-6">
+    <CompactSection title="Detailed debt and budget planning" summary="Historical baseline, editable budget and repayment guidance">
       <DebtAdvisor accounts={accounts} currency={data.currency} baseline={data.financialBaseline ?? null}
         budget={data.privateBudget ?? emptyPrivateBudget}
         onBudgetChange={next => setData(old => ({ ...old, privateBudget: next }))}
@@ -1260,8 +1275,8 @@ function Debt({ data, setData }: { data: WorkspaceData; setData: Dispatch<SetSta
         }}
         monthlyExtra={data.monthlyExtra} plan={plan}
       />
-    </div>
-    <div className="mt-6"><DebtPaymentHandoff accounts={accounts} currency={data.currency} region={selectedRegion(data.region)} /></div>
+    </CompactSection>
+    <CompactSection title="Payment handoffs" summary="Provider handoffs and merchant requests; no automatic payment"><DebtPaymentHandoff accounts={accounts} currency={data.currency} region={selectedRegion(data.region)} />
     <div className="mt-4">
       <OzowMerchantGateway currency={data.currency} region={selectedRegion(data.region)}
         records={data.merchantRequests ?? []}
@@ -1270,7 +1285,7 @@ function Debt({ data, setData }: { data: WorkspaceData; setData: Dispatch<SetSta
           ...old, merchantRequests: (old.merchantRequests ?? []).map(item => item.localId === localId ? { ...item, ...fields } : item)
         }))}
       />
-    </div>
+    </div></CompactSection>
   </>;
 }
 
@@ -1387,6 +1402,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           <IonicSpendPreview entries={ledger} currency={data.currency} debtAccounts={data.accounts}
             onOpenDocuments={()=>setSection('documents')}/>
         </Suspense>
+        <CompactSection title="Ledger checks and category review" summary={ledger.filter(entry=>expenseCategoryNeedsSorting(entry.category)).length+" entries need sorting · source and integrity checks"}>
         <FinancialSourceStatusPanel entries={ledger} documents={docs}/>
         <LedgerIntegrityPanel entries={ledger} currency={data.currency}/>
         <SavedCategoryReview entries={ledger} currency={data.currency} region={selectedRegion(data.region)}
@@ -1398,7 +1414,8 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
                !allowedSavedCategory(original.kind,category))return old;
             return {...old,expenseEntries:old.expenseEntries.map(item=>item.id===entryId?{...item,category}:item)};
           })}/>
-        <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending categories?</p>}><SpendingPortfolio entries={ledger} documents={docs} currency={data.currency}/></Suspense>
+        </CompactSection>
+        <CompactSection title="Spending categories" summary="View spending by category and imported evidence"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending categories?</p>}><SpendingPortfolio entries={ledger} documents={docs} currency={data.currency}/></Suspense></CompactSection>
         <IncomeAllocation entries={ledger} currency={data.currency}/>
         <div className="rounded-2xl border border-border bg-card px-4 py-3">
           <p className="text-[12px] font-semibold">Transactions you have recorded or approved</p>
@@ -1407,10 +1424,10 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
             dated but not reconciled with a live bank; confirm the selected cycle.
           </p>
         </div>
-        <AccountTransactionHistory accounts={data.accounts} entries={ledger} currency={data.currency}
+        <CompactSection title="Transactions by account" summary="Review links between expenses and accounts"><AccountTransactionHistory accounts={data.accounts} entries={ledger} currency={data.currency}
           onAssign={(id,accountId)=>setData(old=>old.accounts.some(account=>account.id===accountId)?{
             ...old,expenseEntries:old.expenseEntries.map(entry=>entry.id===id?{...entry,debtAccountId:accountId}:entry)
-          }:old)}/>
+          }:old)}/></CompactSection>
         <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending history?</p>}><MonthlyExpenses
           entries={ledger}
           settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}
