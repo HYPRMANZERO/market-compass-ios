@@ -68,7 +68,8 @@ test('Personal UI provides explicit, user-triggered device connections with no L
   assert.match(src,/Approved Compass Core devices/);
   assert.match(src,/Only preapproved private AI nodes/);
   assert.match(src,/setPersonalTailnetSession\(null\)/);
-  assert.match(src,/acquireAvailablePersonalNode\(tailnetConnectHosts\)/);
+  assert.match(src,/deviceChoice==='auto'\?orderAvailableDevices\(tailnetConnectHosts,deviceSamples.current,Date.now\(\)\):tailnetConnectHosts/);
+  assert.match(src,/acquireAvailablePersonalNode\(order\)/);
 });
 
 test('a manually selected device cannot fall through to legacy connection if unavailable',()=>{

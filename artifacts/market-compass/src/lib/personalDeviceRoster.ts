@@ -39,21 +39,40 @@ export function selectedPersonalHosts(
 }
 /** This probes only the configured hosts; it discards short-lived bearer tokens
  * and never returns or persists operator credentials. */
+export type DeviceSample = { origin:string; elapsedMs:number; observedAt:number; ready:boolean };
+
+export function orderAvailableDevices(hosts:readonly string[], samples:readonly DeviceSample[], now:number):string[]{
+  const ordered=selectedPersonalHosts(hosts,'auto');
+  if (ordered.length !== 2) return ordered;
+  const [primary,standby]=ordered.map(origin=>samples.find(sample=>sample.origin===origin &&
+    Number.isFinite(sample.elapsedMs) && sample.elapsedMs>=0 &&
+    sample.observedAt<=now && now-sample.observedAt<=100_000));
+  if (!primary || !standby?.ready) return ordered;
+  const faster=standby.elapsedMs+100 < primary.elapsedMs && standby.elapsedMs < primary.elapsedMs*0.75;
+  return !primary.ready || faster ? [ordered[1],ordered[0]] : ordered;
+}
+
 export async function probeApprovedPersonalDevices(
-  hosts:readonly string[],fetchImpl:typeof fetch=fetch
+  hosts:readonly string[],fetchImpl:typeof fetch=fetch, onSample?:(sample:DeviceSample)=>void
 ):Promise<Record<string,PersonalDeviceStatus>>{
   const devices=approvedPersonalDevices(hosts);
   if(devices.length!==hosts.length)return {};
   const statuses=await Promise.all(devices.map(async device=>{
+    const began=performance.now();
+    let ready=false;
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),8000);
     try{
       await acquirePersonalTailnetSession(device.origin,
         (url,options)=>fetchImpl(url,{...options,signal:controller.signal}));
+      ready=true;
       return [device.origin,'ready'] as const;
     }catch(error){
       return [device.origin,error instanceof PersonalModelUnavailable?'model-unavailable':'unreachable'] as const;
-    }finally{clearTimeout(timer);}
+    }finally{
+      clearTimeout(timer);
+      onSample?.({origin:device.origin,ready,elapsedMs:performance.now()-began,observedAt:Date.now()});
+    }
   }));
   return Object.fromEntries(statuses);
 }
