@@ -37,7 +37,7 @@ test('mobile overview uses Bootstrap columns for meaningful, consented account d
     /className="row g-3 mc-bs-summary"/,
     /className="col-6"/,
     /className="mc-account-list"/,
-    /className="mc-account-row"/,
+    /wrapperClassName="mc-account-row"/,
     /aria-label="Quick actions"/,
     /href="\/assistant"/
   ])assert.match(ui,expected);
@@ -63,4 +63,11 @@ test('CSS confines Bootstrap skin to app classes and avoids overriding legacy fo
   assert.match(css,/\.mc-account-details/);
   assert.match(css,/@media\(prefers-reduced-motion:reduce\)/);
   assert.doesNotMatch(css,/\.btn-primary\s*\{/);
+});
+
+test('Home account and upload navigation use modal detail screens, not expanding accordions',async()=>{
+ const ui=await source('components/MobileOverview.tsx');const app=await source('App.tsx');const detail=await source('components/DetailScreen.tsx');
+ assert.match(ui,/triggerClassName="mc-account-open"/);assert.doesNotMatch(ui,/<details className="mc-account-row"/);
+ assert.match(app,/<CompactSection id="mc-home-upload"/);assert.match(app,/confirmClose=\{\(\)=>window.confirm/);
+ assert.match(detail,/panel.showModal\(\)/);assert.match(detail,/onClose=\{\(\)=>\{onOpenChange\?\.\(false\)/);
 });

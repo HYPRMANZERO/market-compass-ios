@@ -354,6 +354,27 @@ async function main(){
       Math.abs(compactHome.closed-compactHome.rowHeight)<=2&&compactHome.scrollable&&compactHome.closedAgain&&
       Math.abs(compactHome.restoredHeight-compactHome.pageHeight)<=3&&compactHome.focusRestored&&!compactHome.overflow,
       'Home secondary report must open in a separate full-screen detail and restore parent: '+JSON.stringify(compactHome));
+    assert.equal(await tab.invoke(()=>!!document.querySelector('#mc-home-upload #mc-financial-files')),false,'Home importer must remain lazy');
+    await tab.invoke(()=>document.querySelector('#mc-home-upload button.mc-section-link').click());
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('#mc-home-upload dialog[open] input[type="file"]')),'Home dedicated upload screen mounts importer');
+    const uploadClose=await tab.invoke(async function(){
+      const dialog=document.querySelector('#mc-home-upload dialog');
+      const trigger=document.querySelector('#mc-home-upload button.mc-section-link');
+      const bounds=dialog.getBoundingClientRect();
+      const original=window.confirm;
+      try{
+        window.confirm=()=>false;
+        dialog.querySelector('[data-section-back]').click();
+        const refused=dialog.open;
+        window.confirm=()=>true;
+        dialog.querySelector('[data-section-back]').click();
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {refused,closed:!dialog.open,focusRestored:document.activeElement===trigger,
+          fullscreen:Math.abs(bounds.width-innerWidth)<=3&&Math.abs(bounds.height-innerHeight)<=3};
+      }finally{window.confirm=original;}
+    });
+    assert.ok(uploadClose.refused&&uploadClose.closed&&uploadClose.focusRestored&&uploadClose.fullscreen,'Home upload retains explicit close confirmation and full-screen layout: '+JSON.stringify(uploadClose));
+    await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
@@ -587,17 +608,22 @@ async function main(){
     const accountUi=await tab.invoke(function(){
       const account=[...document.querySelectorAll('.mc-account-row')].find(x=>x.textContent.includes('SYNTHETIC CREDIT CARD'));
       if(!account)return null;
-      account.querySelector('summary')?.click();
-      return {
+      const trigger=account.querySelector('button.mc-account-open'),dialog=account.querySelector('dialog.mc-section-detail');
+      const before=account.getBoundingClientRect().height;
+      trigger?.click();
+      const result={
         balance:account.querySelector('.mc-account-right')?.textContent,
-        expanded:account.open,
+        expanded:dialog?.open&&dialog.matches(':modal'),
+        unchanged:Math.abs(account.getBoundingClientRect().height-before)<=2,
         details:account.querySelector('.mc-account-details')?.textContent,
         source:account.querySelector('.mc-account-label small')?.textContent
       };
+      dialog?.querySelector('[data-section-back]')?.click();
+      return {...result,closed:!dialog?.open};
     });
     assert.ok(accountUi?.balance?.includes('1')&&accountUi?.balance?.includes('840'),
       'entered account balance should be visible in banking row');
-    assert.equal(accountUi?.expanded,true,'per-account details must expand');
+    assert.ok(accountUi?.expanded&&accountUi.unchanged&&accountUi.closed,'account opens a separate modal screen without expanding its row');
     assert.ok(accountUi?.details?.includes('18.5%'),
       'account details must preserve owner-entered APR');
     assert.match(accountUi?.source??'',/Manual balance · Not bank synced/);
