@@ -346,6 +346,7 @@ async function main(){
         viewportWidth:innerWidth,viewportHeight:innerHeight,rowHeight:selected.getBoundingClientRect().height,
         scrollable:getComputedStyle(content).overflowY==='auto',overflow:document.documentElement.scrollWidth>innerWidth+1};
       detail.querySelector('[data-section-back]').click();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       return {...result,closedAgain:!detail.open,restoredHeight:document.documentElement.scrollHeight,pageHeight,focusRestored:document.activeElement===trigger};
     });
     assert.ok(compactHome.initial&&compactHome.closed<110&&compactHome.open&&compactHome.modal&&

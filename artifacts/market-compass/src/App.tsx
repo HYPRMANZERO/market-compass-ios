@@ -681,6 +681,8 @@ function CompactSection({title,summary,children}:{title:string;summary:string;ch
   const open=()=>{
     const panel=dialog.current;
     if(!panel||panel.open)return;
+    // Safari taps and synthetic clicks do not always focus the opener.
+    opener.current?.focus({preventScroll:true});
     panel.showModal();
     scroll.current?.scrollTo(0,0);
     panel.querySelector<HTMLButtonElement>('[data-section-back]')?.focus({preventScroll:true});
