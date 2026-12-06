@@ -1146,6 +1146,8 @@ async function main(){
       activity.click();
       return true;
     }),'Spend Activity tab hydrated',15000);
+    // Reproduce the real phone transition from a scrolled Spend page.
+    await tab.invoke(async()=>{window.scrollTo(0,99999);await new Promise(r=>requestAnimationFrame(r));});
     // Cash-flow guide must deliver a safe intent, not a blank generic AI page.
     await waitFor(()=>tab.invoke(function(){
       return !![...document.querySelectorAll('a')].find(a=>
@@ -1171,7 +1173,18 @@ async function main(){
         getComputedStyle(document.body).overflowY==='hidden' &&
         getComputedStyle(document.querySelector('.mc-chat-log')).overflowY==='auto' &&
         Math.abs(window.scrollY-before)<=1;
+      const nav=document.querySelector('.mc-mobile-tabbar');
+      const page=document.querySelector('.mc-assistant-page');
+      const composer=document.querySelector('.mc-chat-composer-wrap');
+      const header=document.querySelector('[aria-label="Compass model connection"]');
+      const rect=el=>el?.getBoundingClientRect();
       return {
+        vaultAbsent:!document.querySelector('#mc-backup-controls'),
+        dockVisible:!!nav&&getComputedStyle(nav).display!=='none'&&rect(nav).top>=0&&rect(nav).bottom<=innerHeight+3,
+        headerVisible:!!header&&rect(header).top>=-1&&rect(header).bottom<innerHeight,
+        dockGap:rect(nav).top-rect(page).bottom,
+        composerGap:rect(nav).top-rect(composer).bottom,
+        scrollY:window.scrollY,
         query:editor?.value||'',path:location.pathname,search:location.search,
         text:panel?.textContent||'',rootLocked,
         links:[...document.querySelectorAll('a[href]')].filter(a=>a.getAttribute('href')?.includes('10400')).length
@@ -1185,6 +1198,7 @@ async function main(){
       handoff.text.includes('financial-context sharing is off')||
       handoff.text.includes('Private Compass is connected'),'connection limitations shown');
     assert.equal(handoff.rootLocked,true,'handoff must retain chat-only scroll lock');
+    assert.ok(handoff.vaultAbsent&&handoff.dockVisible&&handoff.headerVisible&&Math.abs(handoff.scrollY)<=1&&Math.abs(handoff.dockGap)<=5&&Math.abs(handoff.composerGap)<=5,'scrolled Spend handoff must preserve one chat surface, header and visible dock: '+JSON.stringify(handoff));
     assert.equal(handoff.links,0,'no financial amounts leaked into links');
     await tab.invoke(function(){
       const back=[...document.querySelectorAll('button')].find(b=>b.textContent?.includes('Back to Spend'));

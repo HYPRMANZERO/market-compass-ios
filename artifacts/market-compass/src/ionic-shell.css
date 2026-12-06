@@ -726,3 +726,17 @@ html.mc-menu-open,body.mc-menu-open{overflow-y:hidden !important;overscroll-beha
 
   .mc-fullscreen-chat-shell .mc-chat-actions-drawer {max-height:min(45dvh,380px);}
 }
+
+/* AI has one surface. No document-level sibling content or second scroll host.
+   The measured dock/keyboard rules above continue to own the page height. */
+@media(max-width:1023px){
+  html.mc-assistant-route .mc-fullscreen-chat-shell {
+    height:100dvh;min-height:0!important;max-height:100dvh;overflow:hidden;
+  }
+  html.mc-assistant-route .mc-fullscreen-chat-shell > main {
+    min-height:0;min-width:0;overflow:hidden;
+  }
+  .mc-assistant-page .mc-composer-help {display:none;}
+  .mc-assistant-page .mc-composer-help.is-listening {display:block;}
+  .mc-assistant-page .mc-cashflow-review {overflow-wrap:anywhere;}
+}

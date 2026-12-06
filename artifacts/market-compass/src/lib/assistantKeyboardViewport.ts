@@ -152,6 +152,10 @@ export function installAssistantKeyboardViewport():()=>void {
     root.classList.toggle('mc-chat-input-focused',focused);
     root.classList.toggle('mc-chat-keyboard-open',keyboardOpen);
     if(!keyboardOpen){
+      // A previous Spend route or WebKit's input auto-pan can leave a real
+      // document offset even with overflow hidden. Reset it before measuring
+      // the dock relative to the chat page; never scroll the conversation here.
+      if(Math.abs(window.scrollY)>1)window.scrollTo(0,0);
       // The footer is outside the assistant component; only this route owns
       // its bottom inset. A 100dvh-only calculation can place the tabbar
       // BELOW the visible screen in standalone iOS Safari.
@@ -204,6 +208,23 @@ export function installAssistantKeyboardViewport():()=>void {
     if(frame)window.cancelAnimationFrame(frame);
     frame=window.requestAnimationFrame(measure);
   };
+  // A restored standalone app can retain the old keyboard baseline even
+  // though the keyboard was dismissed while the app was suspended. Re-enter
+  // the resting geometry only when no composer owns focus.
+  const onResume=()=>{
+    if(document.visibilityState==='hidden')return;
+    const active=document.activeElement;
+    if(!(active instanceof Element&&active.matches('textarea.mc-composer-input'))){
+      focused=false;wasKeyboardOpen=false;restoreRestingBottom=false;
+      recoveringUntil=0;residualSince=null;window.clearTimeout(residualTimer);
+      baseline=Math.round(visual?.height??window.innerHeight);
+      baselineWidth=Math.round(visual?.width??window.innerWidth);
+      baselineBottom=baseline+Math.max(0,visual?.offsetTop??0);
+      root.classList.remove('mc-chat-keyboard-open','mc-chat-input-focused');
+      window.scrollTo(0,0);
+    }
+    schedule();settle();
+  };
   const isComposer=(target:EventTarget|null):boolean=>
     target instanceof Element&&target.matches('textarea.mc-composer-input');
   const onFocus=(event:FocusEvent)=>{
@@ -250,7 +271,8 @@ export function installAssistantKeyboardViewport():()=>void {
   visual?.addEventListener('resize',schedule);
   visual?.addEventListener('scroll',schedule);
   window.addEventListener('resize',schedule);
-  window.addEventListener('pageshow',schedule);
+  window.addEventListener('pageshow',onResume);
+  document.addEventListener('visibilitychange',onResume);
   window.addEventListener('scroll',schedule,{passive:true});
   schedule();
   return ()=>{
@@ -266,7 +288,8 @@ export function installAssistantKeyboardViewport():()=>void {
     visual?.removeEventListener('resize',schedule);
     visual?.removeEventListener('scroll',schedule);
     window.removeEventListener('resize',schedule);
-    window.removeEventListener('pageshow',schedule);
+    window.removeEventListener('pageshow',onResume);
+    document.removeEventListener('visibilitychange',onResume);
     window.removeEventListener('scroll',schedule);
     root.classList.remove('mc-chat-input-focused','mc-chat-keyboard-open','mc-assistant-route');
     root.style.removeProperty('--mc-chat-visible-height');

@@ -23,7 +23,9 @@ test('only the assistant route installs viewport monitoring; cleanup is mandator
   assert.match(module,/document\.addEventListener\('focusin',onFocus\)/);
   assert.match(module,/visual\?\.addEventListener\('resize',schedule\)/);
   assert.match(module,/visual\?\.addEventListener\('scroll',schedule\)/);
-  assert.match(module,/window\.addEventListener\('pageshow',schedule\)/);
+  assert.match(module,/window\.addEventListener\('pageshow',onResume\)/);
+  assert.match(module,/document\.addEventListener\('visibilitychange',onResume\)/);
+  assert.match(module,/document\.removeEventListener\('visibilitychange',onResume\)/);
   assert.match(module,/root\.classList\.add\('mc-assistant-route'\)/);
   assert.match(module,/root\.classList\.remove\('mc-chat-input-focused','mc-chat-keyboard-open','mc-assistant-route'\)/);
   assert.match(module,/window\.scrollTo\(0,0\)/);
@@ -169,4 +171,11 @@ test('settled accessory-only residual recovers tabs, but a real keyboard cannot 
  assert.equal(chatKeyboardPhase(false,true,844,780,true),false);
  assert.equal(chatKeyboardPhase(true,true,844,520,true),true);
  assert.equal(chatKeyboardPhase(false,true,844,740,true),true);
+});
+
+test('AI route excludes global vault panel and resets inherited scroll before lock',()=>{
+  assert.match(app,/useLayoutEffect\(\(\)=>\{\s*if\(path!=='\/assistant'\)return;[\s\S]*?window\.scrollTo\(0,0\);\s*return installAssistantKeyboardViewport\(\);/);
+  assert.match(app,/<\/Switch>\{path!=='\/assistant'&&<div className="mt-8"><BackupControls/);
+  const module=read('../artifacts/market-compass/src/lib/assistantKeyboardViewport.ts');
+  assert.match(module,/if\(Math\.abs\(window\.scrollY\)>1\)window\.scrollTo\(0,0\)/);
 });

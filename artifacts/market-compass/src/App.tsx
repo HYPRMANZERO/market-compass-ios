@@ -1,4 +1,4 @@
-import { type ChangeEvent, type Dispatch, type FormEvent, type ReactNode, type SetStateAction, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type Dispatch, type FormEvent, type ReactNode, type SetStateAction, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IonApp, IonHeader, IonToolbar, IonFooter, IonCard, IonCardHeader, IonCardTitle, IonCardContent, IonSegment, IonSegmentButton, IonLabel } from '@ionic/react';
@@ -464,8 +464,10 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
   }, []);
   // Keep the AI composer in the iPhone's *visible* viewport while the
   // on-screen keyboard is active. Other routes retain normal document scroll.
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(path!=='/assistant')return;
+    // Reset inherited Spend/document scroll BEFORE applying the AI route lock.
+    window.scrollTo(0,0);
     return installAssistantKeyboardViewport();
   },[path]);
   // iOS standalone PWAs can restore the previous tab's scroll offset after
@@ -1677,7 +1679,7 @@ function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
     <Route path="/banks"><div className="mx-auto max-w-2xl"><PageIntro eyebrow="Accounts" title="Choose your bank" description="Organize account documents; secure live bank connections are not enabled."/><BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/></div></Route>
     <Route path="/build-tracker"><NotFound/></Route>
     <Route component={NotFound} />
-  </Switch><div className="mt-8"><BackupControls vault={vault} /></div></AppShell>
+  </Switch>{path!=='/assistant'&&<div className="mt-8"><BackupControls vault={vault} /></div>}</AppShell>
     {importOpen&&<div role="presentation" className="fixed inset-0 z-[75] flex items-end justify-center bg-black/65 px-2 pt-4 pb-[calc(10px+env(safe-area-inset-bottom))] sm:items-center" onClick={()=>{if(window.confirm('Close document review? Any unsaved review progress will be discarded.'))setImportOpen(false);}}>
       <section role="dialog" aria-modal="true" aria-label="Import and review financial documents" className="flex max-h-[90dvh] w-full max-w-[640px] flex-col overflow-hidden rounded-[24px] border border-border bg-card shadow-2xl" onClick={event=>event.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
