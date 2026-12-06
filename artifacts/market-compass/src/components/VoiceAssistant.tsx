@@ -39,6 +39,7 @@ type RecognitionResult = { 0: { transcript: string }; isFinal: boolean };
 type RecognitionEvent = { results: ArrayLike<RecognitionResult>; resultIndex: number };
 type RecognitionError = { error: string };
 type BrowserRecognition = {
+  processLocally?: boolean;
   lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
   onresult: ((event: RecognitionEvent) => void) | null;
   onerror: ((event: RecognitionError) => void) | null;
@@ -961,6 +962,13 @@ export default function VoiceAssistant({
     try {
       if (voiceAvailable()) window.speechSynthesis.cancel();
       const recognition = new Ctor();
+      if (!financeEdition) {
+        if (typeof recognition.processLocally !== 'boolean') {
+          setStatus('On-device dictation is unavailable in this browser. You can still type a question.');
+          return false;
+        }
+        recognition.processLocally = true;
+      }
       recognition.lang = 'en-ZA';
       recognition.interimResults = false;
       recognition.continuous = hold;
@@ -986,7 +994,10 @@ export default function VoiceAssistant({
         const explanation: Record<string, string> = {
           'not-allowed': 'Microphone permission denied. Check your browser or device settings.',
           'service-not-allowed': 'Browser speech services are blocked. Try your device keyboard.',
-          network: 'Browser speech recognition may require internet. Typed commands remain available.',
+          network: financeEdition
+            ? 'Browser speech recognition may require internet. Typed commands remain available.'
+            : 'On-device recognition could not start. You can still type a question.',
+          'language-not-supported': 'On-device recognition needs an installed language pack. You can still type a question.',
           'no-speech': 'No speech detected. Try again.',
         };
         setStatus(explanation[err.error] ?? 'Speech recognition is unavailable.');
@@ -1005,7 +1016,7 @@ export default function VoiceAssistant({
       microphone.current = recognition;
       recognition.start();
       setListening(true);
-      setStatus('Listening. Browser speech recognition may use an external service.');
+      setStatus(financeEdition ? 'Listening. Browser speech recognition may use an external service.' : 'Listening on this device.');
       return true;
     } catch (err) {
       microphone.current = null;
@@ -1596,7 +1607,7 @@ export default function VoiceAssistant({
         {!financeEdition && recognitionSupported && (
           <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
             <span className="hidden md:inline">Hold Alt + Shift + Space while Compass is focused. Release to review. </span>
-            Browser dictation may use an external speech service.
+            Dictation uses on-device recognition when supported by your browser.
             {listening && <button type="button" className="ml-1 underline" onClick={cancelMic}>Cancel recording</button>}
           </p>
         )}

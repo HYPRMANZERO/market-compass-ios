@@ -640,6 +640,7 @@ async function main(){
     await tab.invoke(function(){
       window.__mcVoiceMock={starts:0,stops:0,aborts:0,active:null};
       window.SpeechRecognition=class {
+        processLocally=false;
         start(){window.__mcVoiceMock.starts++;window.__mcVoiceMock.active=this;}
         stop(){window.__mcVoiceMock.stops++;this.onresult?.({results:[{0:{transcript:'Synthetic voice draft'},isFinal:true}]});this.onend?.();}
         abort(){window.__mcVoiceMock.aborts++;this.onresult?.({results:[{0:{transcript:'Cancelled synthetic draft'},isFinal:true}]});this.onend?.();}
@@ -675,8 +676,17 @@ async function main(){
     assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
     if(process.env.VITE_MC_EDITION!=='finance'){
       const before=await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length);
+      const restoreRecognizer=await tab.invoke(()=>{
+        window.__mcLocalRecognizer=window.SpeechRecognition;
+        window.SpeechRecognition=class { start(){window.__mcVoiceMock.starts++;} };
+        window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true}));
+        return window.__mcVoiceMock.starts;
+      });
+      assert.equal(restoreRecognizer,0,'Personal must refuse speech engines without local processing');
+      await tab.invoke(()=>{window.SpeechRecognition=window.__mcLocalRecognizer;delete window.__mcLocalRecognizer;});
       await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
       await waitFor(()=>tab.invoke(()=>window.__mcVoiceMock.starts===1&&!!document.querySelector('button[aria-label="Stop listening"]')),'desktop push-to-talk starts');
+      assert.equal(await tab.invoke(()=>window.__mcVoiceMock.active?.processLocally),true,'Personal must request on-device recognition');
       await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keyup',{code:'Space',key:' '})));
       await waitFor(()=>tab.invoke(()=>document.querySelector('.mc-composer-input')?.value==='Synthetic voice draft'),'release stages transcript');
       assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before,'dictation must not send');
