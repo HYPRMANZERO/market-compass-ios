@@ -329,6 +329,19 @@ async function main(){
     assert.deepEqual(primaryLabels,['Home','Spend','AI','Menu'],'exact primary mobile navigation order');
     assert.equal(ui.privacyText,true,'clear offline, manual-entry boundary must remain');
     await assertDocumentScrolling(tab,'Home on a 390px iPhone-sized viewport');
+    const compactHome=await tab.invoke(async function(){
+      const sections=[...document.querySelectorAll('[data-testid="compact-section"]')].filter(x=>x.getBoundingClientRect().height>0);
+      const selected=sections.find(x=>x.querySelector('summary')?.textContent.includes('Accounts and evidence'));
+      if(!selected)throw Error('Compact accounts section missing');
+      const closed=selected.getBoundingClientRect().height;
+      const initial=sections.every(x=>!x.open);
+      selected.querySelector('summary').click();
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const expanded=selected.getBoundingClientRect().height;
+      selected.querySelector('summary').click();
+      return {initial,closed,expanded,closedAgain:!selected.open,overflow:document.documentElement.scrollWidth>innerWidth+1};
+    });
+    assert.ok(compactHome.initial&&compactHome.closed<100&&compactHome.expanded>compactHome.closed+20&&compactHome.closedAgain&&!compactHome.overflow,'compact Home disclosures retain accessible details: '+JSON.stringify(compactHome));
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
