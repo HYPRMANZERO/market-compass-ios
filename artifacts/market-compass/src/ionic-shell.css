@@ -740,3 +740,34 @@ html.mc-menu-open,body.mc-menu-open{overflow-y:hidden !important;overscroll-beha
   .mc-assistant-page .mc-composer-help.is-listening {display:block;}
   .mc-assistant-page .mc-cashflow-review {overflow-wrap:anywhere;}
 }
+
+/* Dedicated section screens: opening a secondary report never expands its
+   parent page. Native modal focus isolation, a fixed back header and a single
+   detail scroll region retain the parent page and all existing controls. */
+dialog.mc-section-detail:not([open]){display:none;}
+dialog.mc-section-detail[open]{
+  box-sizing:border-box;position:fixed;inset:0;margin:auto;
+  width:min(860px,100%);height:min(90dvh,900px);max-width:100%;max-height:100dvh;
+  display:flex;flex-direction:column;overflow:hidden;border:0;border-radius:20px;
+  padding:0;background:var(--fin-canvas,#f2f5fa);color:var(--fin-ink,#101b2b);
+}
+dialog.mc-section-detail::backdrop{background:rgba(11,22,32,.55);}
+.mc-section-detail-header{
+  display:flex;align-items:center;gap:12px;flex:0 0 auto;
+  padding:14px 16px;background:#0b1620;color:white;
+}
+.mc-section-detail-scroll{
+  flex:1 1 0;min-height:0;min-width:0;overflow-y:auto;
+  overscroll-behavior:contain;overflow-x:hidden;-webkit-overflow-scrolling:touch;
+}
+html:has(dialog.mc-section-detail[open]),body:has(dialog.mc-section-detail[open]){
+  overflow:hidden!important;overscroll-behavior:none;
+}
+@media(max-width:1023px){
+  dialog.mc-section-detail[open]{
+    width:100%;height:100dvh;max-height:100dvh;max-width:100%;
+    inset:0;margin:0;border-radius:0;
+  }
+  .mc-section-detail-header{padding-top:calc(12px + env(safe-area-inset-top,0px));}
+  .mc-section-detail-scroll{padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));}
+}

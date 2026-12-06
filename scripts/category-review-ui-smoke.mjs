@@ -161,12 +161,12 @@ try{
  }
  const container='[aria-label="Review uncategorized saved payments"]';
  assert.equal(await js(sel=>{
-  const review=document.querySelector(sel),group=review?.closest('details.mc-compact-section');
-  if(!group||group.open)return false;
-  const summary=group.querySelector(':scope > summary');
-  if(!summary)return false;
-  summary.click();return group.open;
- },container),true,'category review remains reachable through its compact disclosure');
+  const review=document.querySelector(sel),detail=review?.closest('dialog.mc-section-detail');
+  if(!detail||detail.open)return false;
+  const trigger=detail.parentElement.querySelector('button.mc-section-link');
+  if(!trigger)return false;
+  trigger.click();return detail.open&&detail.matches(':modal');
+ },container),true,'category review remains reachable through its dedicated detail screen');
  await click(container+' [aria-label="Scan saved payments for categories"]');
  await wait(()=>js(sel=>{
   const text=document.querySelector(sel)?.innerText||'';

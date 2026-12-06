@@ -675,13 +675,34 @@ function Panel({ children, className = '', title, action }: { children: ReactNod
 
 // Keep secondary information accessible without making each page a long dashboard.
 function CompactSection({title,summary,children}:{title:string;summary:string;children:ReactNode}){
-  return <details className="mc-compact-section group mb-3 rounded-2xl border border-border bg-card shadow-sm" data-testid="compact-section">
-    <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 text-left [&::-webkit-details-marker]:hidden">
+  const dialog=useRef<HTMLDialogElement>(null);
+  const opener=useRef<HTMLButtonElement>(null);
+  const scroll=useRef<HTMLDivElement>(null);
+  const open=()=>{
+    const panel=dialog.current;
+    if(!panel||panel.open)return;
+    panel.showModal();
+    scroll.current?.scrollTo(0,0);
+    panel.querySelector<HTMLButtonElement>('[data-section-back]')?.focus({preventScroll:true});
+  };
+  return <div className="mc-compact-section mb-3" data-testid="compact-section">
+    <button ref={opener} type="button" aria-haspopup="dialog" onClick={open}
+      className="mc-section-link flex min-h-[60px] w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-sm hover:bg-muted/50 active:opacity-80">
       <span className="min-w-0"><span className="block text-[13px] font-semibold">{title}</span><span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{summary}</span></span>
-      <ChevronDown size={17} className="shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true"/>
-    </summary>
-    <div className="min-w-0 space-y-3 border-t border-border p-3">{children}</div>
-  </details>;
+      <ArrowRight size={18} className="shrink-0 text-muted-foreground" aria-hidden="true"/>
+    </button>
+    <dialog ref={dialog} className="mc-section-detail" aria-label={title}
+      onClose={()=>opener.current?.focus({preventScroll:true})}>
+      <header className="mc-section-detail-header">
+        <button type="button" data-section-back aria-label={'Back from '+title}
+          onClick={()=>dialog.current?.close()} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
+          <ArrowRight size={20} className="rotate-180" aria-hidden="true"/>
+        </button>
+        <div className="min-w-0"><h2 className="text-[16px] font-bold leading-5">{title}</h2><p className="mt-1 text-[11px] leading-4 text-white/70">{summary}</p></div>
+      </header>
+      <div ref={scroll} className="mc-section-detail-scroll min-w-0 space-y-3 p-4" tabIndex={0} aria-label={title+' information'}>{children}</div>
+    </dialog>
+  </div>;
 }
 
 function EmptyState({ icon: Icon, title, description, action }: { icon: typeof Search; title: string; description: string; action?: ReactNode }) {
