@@ -636,6 +636,15 @@ async function main(){
       home.click();
     });
     await expectText(tab,'YOUR FINANCIAL SPACE','desktop Home reopened');
+    // Inject a synthetic speech recognizer before mounting the desktop chat. No microphone or external service is used.
+    await tab.invoke(function(){
+      window.__mcVoiceMock={starts:0,stops:0,aborts:0,active:null};
+      window.SpeechRecognition=class {
+        start(){window.__mcVoiceMock.starts++;window.__mcVoiceMock.active=this;}
+        stop(){window.__mcVoiceMock.stops++;this.onresult?.({results:[{0:{transcript:'Synthetic voice draft'},isFinal:true}]});this.onend?.();}
+        abort(){window.__mcVoiceMock.aborts++;this.onresult?.({results:[{0:{transcript:'Cancelled synthetic draft'},isFinal:true}]});this.onend?.();}
+      };
+    });
     // Desktop AI retains the desktop sidebar and uses the remaining viewport.
     await tab.invoke(function(){
       const link=document.querySelector('[data-testid="link-nav-local-assistant"]')||
@@ -664,6 +673,27 @@ async function main(){
     assert.equal(desktopChat.dockHeight,0,'mobile dock must be hidden on desktop AI');
     assert.ok(Math.abs(desktopChat.composerBottom-desktopChat.viewportHeight)<=3&&desktopChat.chatScroll==='auto','composer at desktop viewport bottom; chat scrolls: '+JSON.stringify(desktopChat));
     assert.ok(desktopChat.rootHeight<=desktopChat.viewportHeight+3,'desktop AI does not create page scroll: '+JSON.stringify(desktopChat));
+    if(process.env.VITE_MC_EDITION!=='finance'){
+      const before=await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length);
+      await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
+      await waitFor(()=>tab.invoke(()=>window.__mcVoiceMock.starts===1&&!!document.querySelector('button[aria-label="Stop listening"]')),'desktop push-to-talk starts');
+      await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keyup',{code:'Space',key:' '})));
+      await waitFor(()=>tab.invoke(()=>document.querySelector('.mc-composer-input')?.value==='Synthetic voice draft'),'release stages transcript');
+      assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before,'dictation must not send');
+      await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
+      assert.equal(await tab.invoke(()=>window.__mcVoiceMock.starts),1,'existing draft must not be overwritten');
+      await tab.invoke(()=>{const f=document.querySelector('.mc-composer-input');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(f,'');f.dispatchEvent(new Event('input',{bubbles:true}));});
+      await waitFor(()=>tab.invoke(()=>!!document.querySelector('button[aria-label="Speak a question"]')),'draft cleared');
+      await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
+      await waitFor(()=>tab.invoke(()=>window.__mcVoiceMock.starts===2),'second capture');
+      await tab.invoke(()=>window.dispatchEvent(new Event('blur')));
+      await waitFor(()=>tab.invoke(()=>window.__mcVoiceMock.aborts===1&&document.querySelector('.mc-composer-input')?.value===''),'focus loss cancels and suppresses stale results');
+      assert.equal(await tab.invoke(()=>document.querySelectorAll('.mc-chat-bubble').length),before,'cancel must not send');
+      console.log('PASS: desktop push-to-talk draft, no automatic send, draft protection and focus-loss cancellation');
+    }else{
+      await tab.invoke(()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',altKey:true,shiftKey:true})));
+      assert.equal(await tab.invoke(()=>window.__mcVoiceMock.starts),0,'Finance must not enable Personal shortcut');
+    }
     await tab.invoke(function(){document.querySelector('[data-testid="link-nav-overview"]')?.click();});
     await expectText(tab,'YOUR FINANCIAL SPACE','Home restored after desktop AI');
     console.log('PASS: desktop AI sidebar, hidden mobile dock, composer and independent chat scrolling');
