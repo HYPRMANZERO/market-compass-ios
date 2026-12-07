@@ -85,5 +85,9 @@ test('review by document is sorted safely; no fake current balance or direct ban
  assert.match(ui,/href="\/expenses"/);
  assert.doesNotMatch(ui,/fetch\(|localStorage|setData\(/);
  const home=await readFile(new URL('../artifacts/market-compass/src/components/MobileOverview.tsx',import.meta.url),'utf8');
- assert.match(home,/<EvidenceReviewInbox documents=\{documents\} entries=\{entries\}/);
+ const app=await readFile(new URL('../artifacts/market-compass/src/App.tsx',import.meta.url),'utf8');
+ assert.match(home,/href:'\/review-inbox'/);
+ assert.doesNotMatch(home,/<EvidenceReviewInbox/);
+ assert.match(app,/path==='\/review-inbox'\?\{[^]*?content:<EvidenceReviewInbox documents=\{data\.localFinanceDocuments\?\?\[\]\} entries=\{data\.expenseEntries\?\?\[\]\}/);
+ assert.match(app,/detailPage\?<RoutedFinancePage/);
 });
