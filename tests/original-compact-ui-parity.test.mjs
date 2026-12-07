@@ -21,8 +21,10 @@ test('public assistant has compact controls without the bulky voice card',async(
   assert.match(css,/mc-assistant-dock-card/);
 });
 test('bank logos resolve with fallback only after image load failure',async()=>{
-  const [home,bank]=await Promise.all([read('src/components/MobileOverview.tsx'),read('src/components/BankCarousel.tsx')]);
-  assert.match(home,/<BankCarousel compact/);
+  const [home,bank,app]=await Promise.all([read('src/components/MobileOverview.tsx'),read('src/components/BankCarousel.tsx'),read('src/App.tsx')]);
+  assert.match(home,/<DetailLink to="\/detail\/banks"/);
+  assert.match(app,/detail==='\/detail\/banks'&&<BankCarousel page/);
+  assert.match(bank,/page\?"grid grid-cols-3/);
   assert.match(bank,/\{failed\?<Landmark/);
   assert.match(bank,/onError=\{\(\)=>setFailed\(true\)\}/);
   const svg=await read('public/bank-logos/absa.svg');

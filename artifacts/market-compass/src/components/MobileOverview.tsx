@@ -1,24 +1,18 @@
 import DetailScreen from './DetailScreen';
-import type {ReactNode} from 'react';
-function FinancialDetail({title,summary,children,onOpenChange}:{title:string;summary:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
-  return <DetailScreen title={title} summary={summary} onOpenChange={onOpenChange}>{children}</DetailScreen>;
-}
-import {useEffect,useRef,useState} from 'react';
+import {DetailLink} from './FinancialDetailPage';
+import {useEffect,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
-  Activity, ArrowRight, ArrowUpRight, FileClock,
+  ArrowRight, ArrowUpRight, FileClock,
   FileText, Landmark, Plus, ReceiptText, ShieldCheck,
   Sparkles, WalletCards, X
 } from 'lucide-react';
 import { Link } from 'wouter';
 import {createPortal} from 'react-dom';
 import type { MarketSeries } from '@workspace/api-client-react';
-import { approximateLocalValue, type FxReference } from '@/lib/fxRates';
+import { type FxReference } from '@/lib/fxRates';
 import { maskDocumentPII } from '@/lib/documentIntelligence';
-import FinancialPulse from '@/components/FinancialPulse';
-import BankCarousel from '@/components/BankCarousel';
 import FinancialSpaceHero from '@/components/FinancialSpaceHero';
-import EvidenceReviewInbox from '@/components/EvidenceReviewInbox';
 import {recurringPatterns} from '@/lib/historicalRecurring';
 import {accountLinkedEvidence} from '@/lib/accountLinkedEvidence';
 import {localDate} from '@/lib/dailyBackup';
@@ -59,14 +53,6 @@ const money = (amount: number, currency: string) => {
     return `${currency} ${amount.toFixed(2)}`;
   }
 };
-const latestDay = (market: MarketSeries) => {
-  const last = market.candles?.at(-1)?.date;
-  if (!last) return 'Unknown';
-  const date = new Date(last);
-  return Number.isNaN(date.getTime()) ? last : date.toLocaleDateString(undefined, {
-    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
-  });
-};
 const entered = (value: string) => {
   if (value.trim() === '') return null;
   const parsed = Number(value);
@@ -75,20 +61,10 @@ const entered = (value: string) => {
 
 export default function MobileOverview({
   currency,totalDebt,accountsCount,accounts=[],documentsCount=0,
-  approvedEntryCount=0,entries=[],documents=[],expenseSettings,currencyReviewRequired=false,pendingDrafts,market,fxQuote,
+  approvedEntryCount=0,entries=[],pendingDrafts,market,
   onImportDocuments,onRecoverVault,onAddAccount
 }: Props) {
   const [accountActionsOpen,setAccountActionsOpen]=useState(false);
-  const bankDetail=useRef<HTMLDivElement>(null);
-  const pendingBankImport=useRef(false);
-  const importFromBank=()=>{
-    const dialog=bankDetail.current?.closest('dialog');
-    if(dialog?.open){pendingBankImport.current=true;dialog.close();}
-    else onImportDocuments?.();
-  };
-  const bankDetailChanged=(open:boolean)=>{
-    if(!open&&pendingBankImport.current){pendingBankImport.current=false;onImportDocuments?.();}
-  };
   useEffect(()=>{
     if(!accountActionsOpen)return;
     const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setAccountActionsOpen(false);};
@@ -98,9 +74,6 @@ export default function MobileOverview({
   const emptyFinancialWorkspace=accountsCount===0&&documentsCount===0&&approvedEntryCount===0;
   const recurringOutflows=recurringPatterns(entries,currency,localDate())
     .filter(p=>p.kind==='expense'||p.kind==='debt-payment');
-  const nativeClose = market?.candles?.at(-1)?.close;
-  const localClose = typeof nativeClose === 'number' && market
-    ? approximateLocalValue(nativeClose, market.currency, currency, fxQuote) : null;
   return <div className="mc-app-overview space-y-4 pb-3" data-testid="mobile-home">
     <FinancialSpaceHero
       currency={currency}
@@ -176,12 +149,9 @@ export default function MobileOverview({
       </div>
     </section>
 
-    <FinancialDetail title="Banks and documents" summary="Explore available account and document options" onOpenChange={bankDetailChanged}><div ref={bankDetail}><BankCarousel compact onImportDocuments={onImportDocuments?importFromBank:undefined}/></div></FinancialDetail>
-
-    <FinancialDetail title="Review inbox" summary="Open items that need your attention"><EvidenceReviewInbox documents={documents} entries={entries} currency={currency}
-      currencyReviewRequired={currencyReviewRequired}/></FinancialDetail>
-
-    <FinancialDetail title="Financial Pulse breakdown" summary="Review salary-cycle evidence and forecasts"><FinancialPulse entries={entries} documents={documents} currency={currency} settings={expenseSettings}/></FinancialDetail>
+    <DetailLink to="/detail/banks" title="Banks and documents" summary="Explore available account and document options"/>
+    <DetailLink to="/detail/review" title="Review inbox" summary="Open items that need your attention"/>
+    <DetailLink to="/detail/pulse" title="Financial Pulse breakdown" summary="Review salary-cycle evidence and forecasts"/>
 
     <DetailScreen title="Recurring outflows" summary={recurringOutflows.length+' identified patterns · Approved history only'}>
     <IonCard className="mc-app-section mc-ionic-surface rounded-[22px] border border-border bg-card p-4 shadow-sm" role="region" aria-label="Recurring expense identification">
@@ -272,27 +242,7 @@ export default function MobileOverview({
       </div>}
     </section>
 
-    <FinancialDetail title="Market snapshot" summary={market?`${market.symbol} · saved history`:'Open saved market history'}><section className="mc-app-market" aria-label="Market snapshot">
-      <div className="mc-app-section-heading">
-        <h2><Activity size={18} aria-hidden="true"/> Market snapshot</h2>
-        <span className="mc-market-history-label">Historical only</span>
-      </div>
-      {market ? <div className="mt-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[20px] font-bold tracking-tight">{market.symbol}</span>
-          <span className="text-[11px] text-muted-foreground">{market.currency}</span>
-        </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">{market.candles?.length??0} saved daily candles · Last day {latestDay(market)} UTC</p>
-        {localClose!==null&&<div className="mc-market-value">
-          <span>{market.currency===currency?'Last saved close':'Approximate converted value'}</span>
-          <strong>{money(localClose,currency)}</strong>
-          {market.currency!==currency&&<small>Reference rate {fxQuote?.rateDate??'unavailable'} · Not executable</small>}
-        </div>}
-      </div> : <p className="mt-3 text-[12px] leading-5 text-muted-foreground">
-        No market history saved yet. Visit Markets to select a symbol and save dated prices.
-      </p>}
-      <Link href="/markets" className="mc-app-market-link">Open markets <ArrowRight size={16} aria-hidden="true"/></Link>
-    </section></FinancialDetail>
+    <DetailLink to="/detail/market" title="Market snapshot" summary={market?`${market.symbol} · saved history`:'Open saved market history'}/>
 
     {accountActionsOpen && createPortal(
       <div className="mc-quick-menu-layer fixed inset-0 z-[120] flex items-end justify-center bg-black/45" role="presentation" onClick={()=>setAccountActionsOpen(false)}>

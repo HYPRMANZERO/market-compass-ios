@@ -15,6 +15,7 @@ type Props={
   documents:LocalFinanceDocument[];
   currency:string;
   settings?:ExpenseSettings;
+  page?:boolean;
 };
 const fmt=(n:number,currency:string)=>{
   try{return new Intl.NumberFormat('en-ZA',{style:'currency',currency,maximumFractionDigits:2}).format(n)}
@@ -27,7 +28,7 @@ const dateLabel=(iso:string)=>{
   });
 };
 /** Financial records shown here are unlocked-vault data, never bank synced. */
-export default function FinancialPulse({entries,documents,currency,settings}:Props){
+export default function FinancialPulse({entries,documents,currency,settings,page=false}:Props){
   const [offset,setOffset]=useState(0);
   const today=localDate();
   const current=salaryCycle(today);
@@ -35,11 +36,11 @@ export default function FinancialPulse({entries,documents,currency,settings}:Pro
   const pulse=financialPulse(entries,documents,chosen.start,currency,settings);
   const lastImport=pulse.lastDocumentImport?.slice(0,10);
   const recent=pulse.recent;
-  return <section className="mc-financial-pulse min-w-0 rounded-[22px] border border-border bg-card p-4 shadow-sm sm:p-5"
+  return <section className={page?"mc-financial-pulse min-w-0 mc-page-report":"mc-financial-pulse min-w-0 rounded-[22px] border border-border bg-card p-4 shadow-sm sm:p-5"}
     aria-label="Monthly financial review">
     <div className="flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2 text-primary"><CalendarDays size={17} className="shrink-0" aria-hidden="true"/>
-        <h2 className="text-[16px] font-extrabold tracking-tight">Monthly review</h2>
+        <h2 className="text-[16px] font-extrabold tracking-tight">{page?"Salary cycle":"Monthly review"}</h2>
       </div>
       <Link href="/expenses" className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-xl border border-border px-2.5 text-[11px] font-bold text-primary">
         Spend <ArrowRight size={14} aria-hidden="true"/>

@@ -11,7 +11,8 @@ test('original owner Home retains prior mobile dashboard and exposes private fil
   assert.match(home,/Upload financial documents/);
   assert.match(home,/<LocalFinanceFiles documents=\{docs\}/);
   assert.match(home,/<MobileOverview/);
-  assert.match(home,/<HomeFinancialEvidence/);
+  assert.match(home,/<DetailLink to="\/detail\/evidence"/);
+  assert.match(s,/detail==='\/detail\/evidence'&&<HomeFinancialEvidence page documents=\{docs\} entries=\{entries\}/);
   assert.match(home,/<AccountEvidenceReview/);
   assert.match(home,/<HistoricalRecurringInsights/);
   assert.match(s,/<Route path="\/"><Overview data=\{data\} setData=\{setData\}/);

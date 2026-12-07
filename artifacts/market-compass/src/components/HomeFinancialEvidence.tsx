@@ -13,6 +13,7 @@ type Props={
   accounts:{name:string;balance:string;apr:string;minimumPayment:string}[];
   budget:PrivateBudget;
   currency:string;
+  page?:boolean;
 };
 
 const hasAmount=(value:unknown):value is string=>
@@ -29,7 +30,7 @@ const money=(value:number,currency:string)=>{
  * Saved file excerpts are evidence, NOT ledger transactions or current balances.
  * No network calls, financial writes, bank verification or desktop sync.
  */
-export default function HomeFinancialEvidence({documents,entries,settings,accounts,budget,currency}:Props){
+export default function HomeFinancialEvidence({documents,entries,settings,accounts,budget,currency,page=false}:Props){
   const safeDocs=Array.isArray(documents)?documents.filter(d=>d&&Array.isArray(d.lines)):[];
   const safeEntries=Array.isArray(entries)?entries:[];
   const cycle=salaryCycle(localDate());
@@ -48,7 +49,7 @@ export default function HomeFinancialEvidence({documents,entries,settings,accoun
   const incompleteAccounts=accounts.filter(a=>!hasAmount(a.balance)).length;
 
   return <section aria-label="Saved financial evidence dashboard"
-    className="mb-5 overflow-hidden rounded-3xl border border-border bg-gradient-to-br from-primary/10 via-card to-card p-5 shadow-sm sm:p-7">
+    className={page?"min-w-0 mc-page-report":"mb-5 overflow-hidden rounded-3xl border border-border bg-gradient-to-br from-primary/10 via-card to-card p-5 shadow-sm sm:p-7"}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="serif text-2xl font-semibold tracking-tight sm:text-3xl">Your financial picture</h2>

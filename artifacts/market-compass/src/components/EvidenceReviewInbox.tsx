@@ -12,20 +12,21 @@ type Props={
  entries:ExpenseEntry[];
  currency:string;
  currencyReviewRequired:boolean;
+ page?:boolean;
 };
 
 /** Monarch-style review inbox, built from private approved/local evidence only.
  * No new storage, remote request, automated classification or bank OAuth. */
-export default function EvidenceReviewInbox({documents,entries,currency,currencyReviewRequired}:Props){
+export default function EvidenceReviewInbox({documents,entries,currency,currencyReviewRequired,page=false}:Props){
  const summary=reviewInbox(documents,entries);
  const blocked=currency!=='ZAR'||currencyReviewRequired;
- return <section className="mc-evidence-inbox rounded-[22px] border border-border bg-card p-4 shadow-sm sm:p-5"
+ return <section className={page?"mc-evidence-inbox min-w-0 mc-page-report":"mc-evidence-inbox rounded-[22px] border border-border bg-card p-4 shadow-sm sm:p-5"}
    aria-label="Financial evidence review inbox">
    <div className="flex flex-wrap items-center justify-between gap-2">
      <h2 className="flex min-w-0 items-center gap-2 text-[15px] font-extrabold tracking-tight">
        <ClipboardCheck size={19} className="shrink-0 text-primary" aria-hidden="true"/> Needs review
      </h2>
-     <Link href="/expenses" className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-border px-3 text-[11px] font-bold text-primary">
+     <Link href={page?"/expenses/documents":"/expenses"} className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-border px-3 text-[11px] font-bold text-primary">
        Open Spend <ArrowRight size={14} aria-hidden="true"/>
      </Link>
    </div>
@@ -61,7 +62,7 @@ export default function EvidenceReviewInbox({documents,entries,currency,currency
            <p className="mt-1 text-[10px] text-muted-foreground">{doc.needsReview} to check · {doc.approved} approved · {doc.undated} undated · {doc.format.toUpperCase()}</p>
            <p className="mt-1 text-[10px] text-muted-foreground">Source period: {timeContextLabel(doc.timeContext)}</p>
          </div>
-         <Link href="/expenses" className="shrink-0 rounded-lg border border-border px-2 py-2 text-[11px] font-semibold">Review in Spend</Link>
+         <Link href={page?"/expenses/documents":"/expenses"} className="shrink-0 rounded-lg border border-border px-2 py-2 text-[11px] font-semibold">Review in Spend</Link>
        </li>)}</ul>
      </details>)}</div>
    </details>}
