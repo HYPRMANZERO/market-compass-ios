@@ -10,9 +10,11 @@ for(const name of ['MonthlyExpenses','SpendingPortfolio']){
   });
 }
 test('bank, Spend and Markets still have their complete original routes',()=>{
-  for(const route of ['/assistant','/expenses','/banks','/markets']){
+  for(const route of ['/assistant','/expenses','/markets']){
     assert.ok(src.includes('<Route path="'+route+'">'));
   }
+  assert.match(src,/path==='\/banks'\?\{[^]*?content:<BankCarousel/);
+  assert.match(src,/detailPage\?<RoutedFinancePage/);
   for(const label of ['Loading spending history','Loading spending categories']){
     assert.ok(src.includes(label));
   }
