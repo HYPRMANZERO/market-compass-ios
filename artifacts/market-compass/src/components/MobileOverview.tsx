@@ -1,10 +1,10 @@
 import DetailScreen from './DetailScreen';
 import {currentAssistantEdition} from '@/lib/assistantEdition';
 import type {ReactNode} from 'react';
-function PersonalDetail({title,summary,children}:{title:string;summary:string;children:ReactNode}){
-  return currentAssistantEdition()==='finance'?<>{children}</>:<DetailScreen title={title} summary={summary}>{children}</DetailScreen>;
+function PersonalDetail({title,summary,children,onOpenChange}:{title:string;summary:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
+  return currentAssistantEdition()==='finance'?<>{children}</>:<DetailScreen title={title} summary={summary} onOpenChange={onOpenChange}>{children}</DetailScreen>;
 }
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
   Activity, ArrowRight, ArrowUpRight, FileClock,
@@ -80,6 +80,16 @@ export default function MobileOverview({
   onImportDocuments,onRecoverVault,onAddAccount
 }: Props) {
   const [accountActionsOpen,setAccountActionsOpen]=useState(false);
+  const bankDetail=useRef<HTMLDivElement>(null);
+  const pendingBankImport=useRef(false);
+  const importFromBank=()=>{
+    const dialog=bankDetail.current?.closest('dialog');
+    if(dialog?.open){pendingBankImport.current=true;dialog.close();}
+    else onImportDocuments?.();
+  };
+  const bankDetailChanged=(open:boolean)=>{
+    if(!open&&pendingBankImport.current){pendingBankImport.current=false;onImportDocuments?.();}
+  };
   useEffect(()=>{
     if(!accountActionsOpen)return;
     const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setAccountActionsOpen(false);};
@@ -167,7 +177,7 @@ export default function MobileOverview({
       </div>
     </section>
 
-    <PersonalDetail title="Banks and documents" summary="Explore available account and document options"><BankCarousel compact onImportDocuments={onImportDocuments}/></PersonalDetail>
+    <PersonalDetail title="Banks and documents" summary="Explore available account and document options" onOpenChange={bankDetailChanged}><div ref={bankDetail}><BankCarousel compact onImportDocuments={onImportDocuments?importFromBank:undefined}/></div></PersonalDetail>
 
     <PersonalDetail title="Review inbox" summary="Open items that need your attention"><EvidenceReviewInbox documents={documents} entries={entries} currency={currency}
       currencyReviewRequired={currencyReviewRequired}/></PersonalDetail>

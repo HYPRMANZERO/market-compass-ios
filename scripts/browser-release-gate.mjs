@@ -375,6 +375,15 @@ async function main(){
     });
     assert.ok(uploadClose.refused&&uploadClose.closed&&uploadClose.focusRestored&&uploadClose.fullscreen,'Home upload retains explicit close confirmation and full-screen layout: '+JSON.stringify(uploadClose));
     await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
+    if(process.env.VITE_MC_EDITION!=='finance'){
+      await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Banks and documents')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Bank detail trigger missing');trigger.click();});
+      await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Banks and documents"] [data-testid="bank-option-standard-bank"]').click());
+      await tab.invoke(function(){const button=[...document.querySelectorAll('dialog[open][aria-label="Banks and documents"] button')].find(b=>b.innerText.includes('Import statement'));if(!button)throw Error('Bank import action missing');button.click();});
+      await waitFor(()=>tab.invoke(()=>!document.querySelector('dialog[open]')&&!!document.querySelector('button[aria-label="Close document importer"]')),'bank detail closes before importer opens');
+      await tab.invoke(function(){const original=window.confirm;try{window.confirm=()=>true;document.querySelector('button[aria-label="Close document importer"]').click();}finally{window.confirm=original;}});
+      await waitFor(()=>tab.invoke(()=>!document.querySelector('button[aria-label="Close document importer"]')),'bank importer closed');
+      console.log('PASS: bank detail hands off to the visible document importer');
+    }
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
