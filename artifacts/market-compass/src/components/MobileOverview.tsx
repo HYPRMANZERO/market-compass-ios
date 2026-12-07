@@ -1,5 +1,9 @@
 import DetailScreen from './DetailScreen';
-import {useEffect,useState} from 'react';
+import type {ReactNode} from 'react';
+function FinancialDetail({title,summary,children,onOpenChange}:{title:string;summary:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
+  return <DetailScreen title={title} summary={summary} onOpenChange={onOpenChange}>{children}</DetailScreen>;
+}
+import {useEffect,useRef,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
   Activity, ArrowRight, ArrowUpRight, FileClock,
@@ -75,6 +79,16 @@ export default function MobileOverview({
   onImportDocuments,onRecoverVault,onAddAccount
 }: Props) {
   const [accountActionsOpen,setAccountActionsOpen]=useState(false);
+  const bankDetail=useRef<HTMLDivElement>(null);
+  const pendingBankImport=useRef(false);
+  const importFromBank=()=>{
+    const dialog=bankDetail.current?.closest('dialog');
+    if(dialog?.open){pendingBankImport.current=true;dialog.close();}
+    else onImportDocuments?.();
+  };
+  const bankDetailChanged=(open:boolean)=>{
+    if(!open&&pendingBankImport.current){pendingBankImport.current=false;onImportDocuments?.();}
+  };
   useEffect(()=>{
     if(!accountActionsOpen)return;
     const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setAccountActionsOpen(false);};
@@ -162,12 +176,12 @@ export default function MobileOverview({
       </div>
     </section>
 
-    <BankCarousel compact onImportDocuments={onImportDocuments}/>
+    <FinancialDetail title="Banks and documents" summary="Explore available account and document options" onOpenChange={bankDetailChanged}><div ref={bankDetail}><BankCarousel compact onImportDocuments={onImportDocuments?importFromBank:undefined}/></div></FinancialDetail>
 
-    <EvidenceReviewInbox documents={documents} entries={entries} currency={currency}
-      currencyReviewRequired={currencyReviewRequired}/>
+    <FinancialDetail title="Review inbox" summary="Open items that need your attention"><EvidenceReviewInbox documents={documents} entries={entries} currency={currency}
+      currencyReviewRequired={currencyReviewRequired}/></FinancialDetail>
 
-    <FinancialPulse entries={entries} documents={documents} currency={currency} settings={expenseSettings}/>
+    <FinancialDetail title="Financial Pulse breakdown" summary="Review salary-cycle evidence and forecasts"><FinancialPulse entries={entries} documents={documents} currency={currency} settings={expenseSettings}/></FinancialDetail>
 
     <DetailScreen title="Recurring outflows" summary={recurringOutflows.length+' identified patterns · Approved history only'}>
     <IonCard className="mc-app-section mc-ionic-surface rounded-[22px] border border-border bg-card p-4 shadow-sm" role="region" aria-label="Recurring expense identification">
@@ -258,7 +272,7 @@ export default function MobileOverview({
       </div>}
     </section>
 
-    <section className="mc-app-market" aria-label="Market snapshot">
+    <FinancialDetail title="Market snapshot" summary={market?`${market.symbol} · saved history`:'Open saved market history'}><section className="mc-app-market" aria-label="Market snapshot">
       <div className="mc-app-section-heading">
         <h2><Activity size={18} aria-hidden="true"/> Market snapshot</h2>
         <span className="mc-market-history-label">Historical only</span>
@@ -278,7 +292,7 @@ export default function MobileOverview({
         No market history saved yet. Visit Markets to select a symbol and save dated prices.
       </p>}
       <Link href="/markets" className="mc-app-market-link">Open markets <ArrowRight size={16} aria-hidden="true"/></Link>
-    </section>
+    </section></FinancialDetail>
 
     {accountActionsOpen && createPortal(
       <div className="mc-quick-menu-layer fixed inset-0 z-[120] flex items-end justify-center bg-black/45" role="presentation" onClick={()=>setAccountActionsOpen(false)}>

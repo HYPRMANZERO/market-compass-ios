@@ -409,6 +409,10 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
 // Product edition is selected at build time where available. Server privileges are independent.
 const isFinanceEdition = () => currentAssistantEdition() === 'finance';
 
+function FinancialDetail({title,summary,children}:{title:string;summary:string;children:ReactNode}){
+  return <CompactSection title={title} summary={summary}>{children}</CompactSection>;
+}
+
 const navItems = [
   { href: '/', label: 'Overview', icon: Compass },
   { href: '/expenses', label: 'Spend', icon: ReceiptText },
@@ -752,13 +756,13 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
           onApplyEntries={approved=>setData(old=>({...old,expenseEntries:approved}))}
         /></Suspense>}
     </CompactSection>
-    <DebtRepaymentProgress entries={entries} accounts={data.accounts} currency={data.currency}/>
+    <FinancialDetail title="Debt repayment progress" summary="Review recorded repayments and saved debt balances"><DebtRepaymentProgress entries={entries} accounts={data.accounts} currency={data.currency}/></FinancialDetail>
     <FinancialPulseMini entries={entries} currency={data.currency}/>
       <div className="mb-5 hidden lg:block"><FinancialPulse entries={entries} documents={docs}
       currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/></div>
-    <HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]}
+    <FinancialDetail title="Financial evidence" summary="Review your saved records and planning evidence"><HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]}
       settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]}
-      budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/>
+      budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/></FinancialDetail>
     <CompactSection title="Accounts and evidence" summary="Source status, linked transactions and account review">
     <FinancialSourceStatusPanel entries={entries} documents={docs}/>
     <AccountTransactionHistory accounts={data.accounts} entries={entries} currency={data.currency}
@@ -1401,7 +1405,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           })}/>
         </CompactSection>
         <CompactSection title="Spending categories" summary="View spending by category and imported evidence"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending categories?</p>}><SpendingPortfolio entries={ledger} documents={docs} currency={data.currency}/></Suspense></CompactSection>
-        <IncomeAllocation entries={ledger} currency={data.currency}/>
+        <FinancialDetail title="Income allocation" summary="Review recorded income and allocations"><IncomeAllocation entries={ledger} currency={data.currency}/></FinancialDetail>
         <div className="rounded-2xl border border-border bg-card px-4 py-3">
           <p className="text-[12px] font-semibold">Transactions you have recorded or approved</p>
           <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
@@ -1413,7 +1417,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           onAssign={(id,accountId)=>setData(old=>old.accounts.some(account=>account.id===accountId)?{
             ...old,expenseEntries:old.expenseEntries.map(entry=>entry.id===id?{...entry,debtAccountId:accountId}:entry)
           }:old)}/></CompactSection>
-        <Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending history?</p>}><MonthlyExpenses
+        <FinancialDetail title="Full transaction ledger" summary="Add, edit and review salary-cycle transactions"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending history?</p>}><MonthlyExpenses
           entries={ledger}
           settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}
           desktopAi={data.desktopAi??DEFAULT_DESKTOP_AI}
@@ -1431,7 +1435,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           }))}
           onDelete={id=>setData(old=>({...old,expenseEntries:(old.expenseEntries??[]).filter(e=>e.id!==id)}))}
           onSettingsChange={next=>setData(old=>({...old,expenseSettings:next}))}
-        /></Suspense>
+        /></Suspense></FinancialDetail>
       </>}
       {section==='plan'&&<>
         <FinancialReadinessChecklist data={data} />
