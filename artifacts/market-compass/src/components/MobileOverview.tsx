@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 function FinancialDetail({title,summary,children,onOpenChange}:{title:string;summary:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
   return <DetailScreen title={title} summary={summary} onOpenChange={onOpenChange}>{children}</DetailScreen>;
 }
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
   Activity, ArrowRight, ArrowUpRight, FileClock,
@@ -15,10 +15,7 @@ import {createPortal} from 'react-dom';
 import type { MarketSeries } from '@workspace/api-client-react';
 import { approximateLocalValue, type FxReference } from '@/lib/fxRates';
 import { maskDocumentPII } from '@/lib/documentIntelligence';
-import FinancialPulse from '@/components/FinancialPulse';
-import BankCarousel from '@/components/BankCarousel';
 import FinancialSpaceHero from '@/components/FinancialSpaceHero';
-import EvidenceReviewInbox from '@/components/EvidenceReviewInbox';
 import {recurringPatterns} from '@/lib/historicalRecurring';
 import {accountLinkedEvidence} from '@/lib/accountLinkedEvidence';
 import {localDate} from '@/lib/dailyBackup';
@@ -75,20 +72,10 @@ const entered = (value: string) => {
 
 export default function MobileOverview({
   currency,totalDebt,accountsCount,accounts=[],documentsCount=0,
-  approvedEntryCount=0,entries=[],documents=[],expenseSettings,currencyReviewRequired=false,pendingDrafts,market,fxQuote,
+  approvedEntryCount=0,entries=[],documents=[],pendingDrafts,market,fxQuote,
   onImportDocuments,onRecoverVault,onAddAccount
 }: Props) {
   const [accountActionsOpen,setAccountActionsOpen]=useState(false);
-  const bankDetail=useRef<HTMLDivElement>(null);
-  const pendingBankImport=useRef(false);
-  const importFromBank=()=>{
-    const dialog=bankDetail.current?.closest('dialog');
-    if(dialog?.open){pendingBankImport.current=true;dialog.close();}
-    else onImportDocuments?.();
-  };
-  const bankDetailChanged=(open:boolean)=>{
-    if(!open&&pendingBankImport.current){pendingBankImport.current=false;onImportDocuments?.();}
-  };
   useEffect(()=>{
     if(!accountActionsOpen)return;
     const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setAccountActionsOpen(false);};
@@ -176,12 +163,14 @@ export default function MobileOverview({
       </div>
     </section>
 
-    <FinancialDetail title="Banks and documents" summary="Explore available account and document options" onOpenChange={bankDetailChanged}><div ref={bankDetail}><BankCarousel compact onImportDocuments={onImportDocuments?importFromBank:undefined}/></div></FinancialDetail>
-
-    <FinancialDetail title="Review inbox" summary="Open items that need your attention"><EvidenceReviewInbox documents={documents} entries={entries} currency={currency}
-      currencyReviewRequired={currencyReviewRequired}/></FinancialDetail>
-
-    <FinancialDetail title="Financial Pulse breakdown" summary="Review salary-cycle evidence and forecasts"><FinancialPulse entries={entries} documents={documents} currency={currency} settings={expenseSettings}/></FinancialDetail>
+    {[
+      {href:'/banks',title:'Banks and documents',summary:'Explore available account and document options'},
+      {href:'/review-inbox',title:'Review inbox',summary:'Open items that need your attention'},
+      {href:'/financial-pulse',title:'Financial Pulse breakdown',summary:'Review salary-cycle evidence and forecasts'},
+    ].map(item=><Link key={item.href} href={item.href} className="mc-section-link flex min-h-[60px] w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-sm hover:bg-muted/50 active:opacity-80">
+      <span className="min-w-0"><span className="block text-[13px] font-semibold">{item.title}</span><span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{item.summary}</span></span>
+      <ArrowRight size={18} className="shrink-0 text-muted-foreground" aria-hidden="true"/>
+    </Link>)}
 
     <DetailScreen title="Recurring outflows" summary={recurringOutflows.length+' identified patterns · Approved history only'}>
     <IonCard className="mc-app-section mc-ionic-surface rounded-[22px] border border-border bg-card p-4 shadow-sm" role="region" aria-label="Recurring expense identification">

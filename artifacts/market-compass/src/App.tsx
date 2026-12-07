@@ -40,6 +40,7 @@ import DebtPaymentHandoff from '@/components/DebtPaymentHandoff';
 import MobileOverview from '@/components/MobileOverview';
 import FinancialSpaceHero from '@/components/FinancialSpaceHero';
 import BankCarousel from '@/components/BankCarousel';
+import EvidenceReviewInbox from '@/components/EvidenceReviewInbox';
 import FinancialPulse from '@/components/FinancialPulse';
 import FinancialPulseMini from '@/components/FinancialPulseMini';
 import {calculateFinancialPulse} from '@/lib/financialPulseForecast';
@@ -1642,6 +1643,23 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   </details>;
 }
 
+function RoutedFinancePage({title,summary,children}:{title:string;summary:string;children:ReactNode}){
+  const heading=useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(()=>{
+    window.scrollTo(0,0);
+    heading.current?.focus({preventScroll:true});
+  },[]);
+  return <div className="mc-routed-finance-page min-h-[100dvh] bg-background text-foreground" data-testid="routed-finance-page">
+    <header className="mc-routed-finance-header">
+      <Link href="/" data-section-back aria-label={'Back to Home from '+title} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
+        <ArrowRight size={20} className="rotate-180" aria-hidden="true"/>
+      </Link>
+      <div className="min-w-0"><h1 ref={heading} tabIndex={-1} id="mc-routed-finance-title" className="text-[16px] font-bold leading-5 outline-none">{title}</h1><p className="mt-1 text-[11px] leading-4 text-white/70">{summary}</p></div>
+    </header>
+    <main aria-labelledby="mc-routed-finance-title" className="mc-routed-finance-body mx-auto w-full max-w-3xl min-w-0">{children}</main>
+  </div>;
+}
+
 function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault> }) {
   const { data, setData } = vault;
   const [path,navigate]=useLocation();
@@ -1656,17 +1674,20 @@ function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   const [recoveryOpen,setRecoveryOpen]=useState(false);
   const pending = data.drafts.filter((draft) => draft.status === 'pending').length;
   if(path==='/build-tracker'&&!isFinanceEdition())return <RoutedErrorBoundary><BuildTrackerPage/></RoutedErrorBoundary>;
-  return <RoutedErrorBoundary><AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
+  const detailPage=path==='/banks'?{title:'Banks and documents',summary:'Explore available account and document options',content:<BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/>}:
+    path==='/review-inbox'?{title:'Review inbox',summary:'Open items that need your attention',content:<EvidenceReviewInbox documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]} currency={data.currency} currencyReviewRequired={data.currencyReviewRequired}/>}:
+    path==='/financial-pulse'?{title:'Financial Pulse breakdown',summary:'Review salary-cycle evidence and forecasts',content:<FinancialPulse entries={data.expenseEntries??[]} documents={data.localFinanceDocuments??[]} currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/>}:
+    null;
+  return <RoutedErrorBoundary>{detailPage?<RoutedFinancePage key={path} title={detailPage.title} summary={detailPage.summary}>{detailPage.content}</RoutedFinancePage>:<AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
     <Route path="/"><Overview data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)} onRecoverVault={()=>setRecoveryOpen(true)} onAddAccount={addAccount}/></Route>
     <Route path="/markets"><Markets data={data} setData={setData} /></Route>
     <Route path="/debt"><Debt data={data} setData={setData} /></Route>
     <Route path="/expenses"><ExpenseLedger data={data} setData={setData} /></Route>
     <Route path="/drafts"><Drafts data={data} setData={setData} /></Route>
     <Route path="/assistant"><Assistant data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)}/></Route>
-    <Route path="/banks"><div className="mx-auto max-w-2xl"><PageIntro eyebrow="Accounts" title="Choose your bank" description="Organize account documents; secure live bank connections are not enabled."/><BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/></div></Route>
     <Route path="/build-tracker"><NotFound/></Route>
     <Route component={NotFound} />
-  </Switch>{path!=='/assistant'&&<div className="mt-8"><BackupControls vault={vault} /></div>}</AppShell>
+  </Switch>{path!=='/assistant'&&<div className="mt-8"><BackupControls vault={vault} /></div>}</AppShell>}
     {importOpen&&<div role="presentation" className="fixed inset-0 z-[75] flex items-end justify-center bg-black/65 px-2 pt-4 pb-[calc(10px+env(safe-area-inset-bottom))] sm:items-center" onClick={()=>{if(window.confirm('Close document review? Any unsaved review progress will be discarded.'))setImportOpen(false);}}>
       <section role="dialog" aria-modal="true" aria-label="Import and review financial documents" className="flex max-h-[90dvh] w-full max-w-[640px] flex-col overflow-hidden rounded-[24px] border border-border bg-card shadow-2xl" onClick={event=>event.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">

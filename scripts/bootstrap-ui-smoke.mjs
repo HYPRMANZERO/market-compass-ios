@@ -161,8 +161,8 @@ try{
   assert.ok(Math.abs(ui.colWidth/ui.width-1/3)<0.025);
   assert.equal(ui.tabs,4,'Current Ionic navigation has Home, Spend, AI and Menu');assert.equal(ui.privacy,true);
   assert.equal(ui.horizontalOverflow,false,'no horizontal scrolling at iPhone width');
-  assert.equal(await js(()=>document.querySelector('.mc-financial-pulse')?.getBoundingClientRect().width===0),true,'monthly breakdown hidden until tapped');
-  await js(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Financial Pulse breakdown')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
+  assert.equal(await js(()=>!document.querySelector('.mc-financial-pulse')||document.querySelector('.mc-financial-pulse')?.getBoundingClientRect().width===0),true,'monthly breakdown hidden until tapped');
+  await js(function(){const trigger=[...document.querySelectorAll('a.mc-section-link')].find(b=>b.innerText.includes('Financial Pulse breakdown')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
   const pulse=await js(function(){
     const review=document.querySelector('.mc-financial-pulse');
     return {
@@ -187,8 +187,8 @@ try{
     return [...review.querySelectorAll('button[aria-pressed]')].some(x=>
       x.textContent.trim()==='Previous'&&x.getAttribute('aria-pressed')==='true');
   }),'previous salary cycle selected');
-  await js(()=>document.querySelector('dialog[open][aria-label="Financial Pulse breakdown"] [data-section-back]').click());
-  await js(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Review inbox')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
+  await js(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
+  await js(function(){const trigger=[...document.querySelectorAll('a.mc-section-link')].find(b=>b.innerText.includes('Review inbox')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
   const reviewInbox=await js(function(){
     const section=document.querySelector('.mc-evidence-inbox');
     if(!section)return null;
@@ -202,7 +202,7 @@ try{
   assert.equal(reviewInbox.empty,true);
   assert.equal(reviewInbox.hasReviewLink,true);
   assert.equal(reviewInbox.noOverflow,true);
-  await js(()=>document.querySelector('dialog[open][aria-label="Review inbox"] [data-section-back]').click());
+  await js(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
   console.log('PASS: empty evidence inbox, source disclosures and mobile fit');
   console.log('PASS: financial pulse, cycle navigation, consented evidence and missing-data disclosure');
   console.log('PASS: local Bootstrap grid, private dashboard, iPhone viewport, four tabs');

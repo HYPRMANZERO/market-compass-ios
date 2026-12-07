@@ -771,3 +771,23 @@ html:has(dialog.mc-section-detail[open]),body:has(dialog.mc-section-detail[open]
   .mc-section-detail-header{padding-top:calc(12px + env(safe-area-inset-top,0px));}
   .mc-section-detail-scroll{padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));}
 }
+
+
+/* Financial detail routes are ordinary document pages, not modal top layers. */
+.mc-routed-finance-header {
+  position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;
+  padding:calc(12px + env(safe-area-inset-top,0px)) 16px 14px;
+  color:#fff;background:#0b1620;
+}
+.mc-routed-finance-body {
+  padding:16px 18px calc(24px + env(safe-area-inset-bottom,0px));
+}
+.mc-routed-finance-body > section {
+  border:0!important;border-radius:0!important;box-shadow:none!important;
+  background:transparent!important;padding:0!important;margin:0!important;
+}
+.mc-routed-finance-header a:focus-visible {outline:2px solid #73d9b0;outline-offset:3px;}
+@media(min-width:1024px){
+  .mc-routed-finance-header{padding:16px max(24px,calc((100% - 768px)/2));}
+  .mc-routed-finance-body{padding:28px 24px;}
+}

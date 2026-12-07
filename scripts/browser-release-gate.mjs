@@ -376,13 +376,15 @@ async function main(){
     assert.ok(uploadClose.refused&&uploadClose.closed&&uploadClose.focusRestored&&uploadClose.fullscreen,'Home upload retains explicit close confirmation and full-screen layout: '+JSON.stringify(uploadClose));
     await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
     {
-      await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Banks and documents')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Bank detail trigger missing');trigger.click();});
-      await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Banks and documents"] [data-testid="bank-option-standard-bank"]').click());
-      await tab.invoke(function(){const button=[...document.querySelectorAll('dialog[open][aria-label="Banks and documents"] button')].find(b=>b.innerText.includes('Import statement'));if(!button)throw Error('Bank import action missing');button.click();});
-      await waitFor(()=>tab.invoke(()=>!document.querySelector('dialog[open]')&&!!document.querySelector('button[aria-label="Close document importer"]')),'bank detail closes before importer opens');
+      await tab.invoke(function(){const trigger=[...document.querySelectorAll('a.mc-section-link')].find(b=>b.innerText.includes('Banks and documents')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Bank detail trigger missing');trigger.click();});
+      await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-testid="bank-option-standard-bank"]').click());
+      await tab.invoke(function(){const button=[...document.querySelectorAll('[data-testid="routed-finance-page"] button')].find(b=>b.innerText.includes('Import statement'));if(!button)throw Error('Bank import action missing');button.click();});
+      await waitFor(()=>tab.invoke(()=>!document.querySelector('dialog[open]')&&!!document.querySelector('button[aria-label="Close document importer"]')),'bank route hands off to the document importer');
       await tab.invoke(function(){const original=window.confirm;try{window.confirm=()=>true;document.querySelector('button[aria-label="Close document importer"]').click();}finally{window.confirm=original;}});
       await waitFor(()=>tab.invoke(()=>!document.querySelector('button[aria-label="Close document importer"]')),'bank importer closed');
-      console.log('PASS: bank detail hands off to the visible document importer');
+      await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
+      await expectText(tab,'Quick actions','Home after bank review');
+      console.log('PASS: bank route hands off to the visible document importer');
     }
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
@@ -535,9 +537,9 @@ async function main(){
     await expectText(tab,'Quick actions','Home after allocation review');
     console.log('PASS: banking-style quick menu, account action sheet and income allocation route');
     {
-      const hidden=await tab.invoke(()=>{const panel=document.querySelector('.mc-financial-pulse');return !!panel&&panel.getBoundingClientRect().width===0;});
+      const hidden=await tab.invoke(()=>{const panel=document.querySelector('.mc-financial-pulse');return !panel||panel.getBoundingClientRect().width===0;});
       assert.equal(hidden,true,'Monthly breakdown must be hidden until opened');
-      await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Financial Pulse breakdown')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
+      await tab.invoke(function(){const trigger=[...document.querySelectorAll('a.mc-section-link')].find(b=>b.innerText.includes('Financial Pulse breakdown')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
     }
     const pulseUi=await tab.invoke(function(){
       const review=document.querySelector('.mc-financial-pulse');
@@ -585,7 +587,7 @@ async function main(){
       });
       await writeFile(process.env.MC_TEST_PULSE_SCREENSHOT,Buffer.from(frame.data,'base64'));
     }
-    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Financial Pulse breakdown"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
     console.log('PASS: Bootstrap mobile grid, finance card, quick actions, privacy and four-tab Menu shell');
     if(process.env.MC_TEST_SCREENSHOT){
       // Captures only the fabricated, isolated test vault; never capture owner data.
@@ -1283,8 +1285,8 @@ async function main(){
       document.querySelector('a[aria-label="Go to Market Compass home"]')?.click();
     });
     {
-      await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Review inbox')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Review inbox"]')),true,'Evidence inbox is a full-screen detail');
+      await tab.invoke(function(){const trigger=[...document.querySelectorAll('a.mc-section-link')].find(b=>b.innerText.includes('Review inbox')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
+      assert.equal(await tab.invoke(()=>!!document.querySelector('[data-testid="routed-finance-page"]')),true,'Evidence inbox is a routed application page');
     }
     await expectText(tab,'Needs review','document review inbox on Home');
     const inbox=await tab.invoke(function(){
@@ -1299,7 +1301,7 @@ async function main(){
     assert.ok(inbox.nums[0]>=1,'document evidence needs explicit owner review');
     assert.equal(inbox.nums[1],0,'import must not auto-post Spend entries');
     assert.equal(inbox.overflow,false,'review inbox cannot overflow iPhone width');
-    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Review inbox"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
     await tab.invoke(function(){
       const link=[...document.querySelectorAll('a')]
         .find(a=>a.getAttribute('href')?.endsWith('/expenses'));
