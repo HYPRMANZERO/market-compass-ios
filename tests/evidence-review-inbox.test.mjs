@@ -82,8 +82,12 @@ test('review by document is sorted safely; no fake current balance or direct ban
  assert.match(ui,/Review by document/);
  assert.match(ui,/maskDocumentPII\(doc\.label\)/);
  assert.match(ui,/Only the Spend reviewer can add transactions/);
- assert.match(ui,/href="\/expenses"/);
+ assert.match(ui,/href=\{page\?"\/expenses\/documents":"\/expenses"\}/);
  assert.doesNotMatch(ui,/fetch\(|localStorage|setData\(/);
  const home=await readFile(new URL('../artifacts/market-compass/src/components/MobileOverview.tsx',import.meta.url),'utf8');
- assert.match(home,/<EvidenceReviewInbox documents=\{documents\} entries=\{entries\}/);
+ assert.match(home,/<DetailLink to="\/detail\/review"/);
+ assert.doesNotMatch(home,/<EvidenceReviewInbox/);
+ const app=await readFile(new URL('../artifacts/market-compass/src/App.tsx',import.meta.url),'utf8');
+ assert.match(app,/detail==='\/detail\/review'&&<EvidenceReviewInbox page entries=\{entries\} documents=\{docs\}/);
+ assert.match(app,/<Route path="\/expenses\/documents"><ExpenseLedger data=\{data\} setData=\{setData\} initialSection="documents"/);
 });

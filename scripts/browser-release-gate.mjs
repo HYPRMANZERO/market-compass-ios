@@ -377,6 +377,8 @@ async function main(){
     await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
     {
       await tab.invoke(function(){const trigger=document.querySelector('[data-testid="route-link-banks"]');if(!trigger)throw Error('Bank detail trigger missing');trigger.click();});
+      await waitFor(()=>tab.invoke(()=>location.pathname.endsWith('/detail/banks')&&!!document.querySelector('[data-detail-route="/detail/banks"] [data-testid="bank-option-standard-bank"]')),'standalone bank route');
+      assert.equal(await tab.invoke(()=>!document.querySelector('[data-testid="mobile-home"],dialog.mc-section-detail')&&document.querySelector('[data-testid="bank-carousel"]')?.classList.contains('mc-page-report')),true,'bank page does not render a Home card inside a dialog');
       await tab.invoke(()=>document.querySelector('[data-detail-route="/detail/banks"] [data-testid="bank-option-standard-bank"]').click());
       await tab.invoke(function(){const button=[...document.querySelectorAll('[data-detail-route="/detail/banks"] button')].find(b=>b.innerText.includes('Import statement'));if(!button)throw Error('Bank import action missing');button.click();});
       await waitFor(()=>tab.invoke(()=>!document.querySelector('dialog[open]')&&!!document.querySelector('button[aria-label="Close document importer"]')),'bank detail closes before importer opens');
@@ -528,7 +530,8 @@ async function main(){
     await tab.invoke(function(){ const choices=[...document.querySelectorAll('ion-segment-button')]; const item=choices.find(x=>x.value==='activity'||x.textContent?.includes('Activity')); if(!item)throw Error('Ionic Spend Activity tab missing: '+choices.length+' segments; nav='+!!document.querySelector('nav[aria-label="Spend sections"]')); item.click(); });
     {
       await tab.invoke(function(){const trigger=document.querySelector('[data-testid="route-link-allocation"]');if(!trigger)throw Error('Income allocation detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('[data-detail-route="/detail/allocation"]')),true,'Allocation opens in full-screen detail');
+      await waitFor(()=>tab.invoke(()=>location.pathname.endsWith('/detail/allocation')&&!!document.querySelector('[data-detail-route="/detail/allocation"]')),'standalone income allocation route');
+      assert.equal(await tab.invoke(()=>!document.querySelector('dialog.mc-section-detail,[aria-label="Spend sections"]')),true,'Allocation replaces the Spend view');
     }
     await expectText(tab,'Where your income goes','salary-cycle allocation panel');
     assert.equal(await tab.invoke(function(){const el=document.querySelector('[aria-label="Spend and income allocation"]');return !!el&&el.getBoundingClientRect().width>0;}),true,'salary allocation is visible in Spend activity');
@@ -542,6 +545,7 @@ async function main(){
       assert.equal(hidden,true,'Monthly breakdown must be hidden until opened');
       await tab.invoke(function(){const trigger=document.querySelector('[data-testid="route-link-pulse"]');if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
     }
+    await waitFor(()=>tab.invoke(()=>!!document.querySelector('[data-detail-route="/detail/pulse"] .mc-financial-pulse')),'standalone Pulse mounted');
     assert.equal(await tab.invoke(()=>location.pathname.endsWith('/detail/pulse')&&!!document.querySelector('main.mc-financial-page-content')&&!document.querySelector('[data-testid="mobile-home"],dialog.mc-section-detail')&&!!document.querySelector('.mc-page-report')),true,'Pulse is a real independent route without a mounted Home or modal');
     const pulseUi=await tab.invoke(function(){
       const review=document.querySelector('.mc-financial-pulse');
@@ -1289,7 +1293,8 @@ async function main(){
     });
     {
       await tab.invoke(function(){const trigger=document.querySelector('[data-testid="route-link-review"]');if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('[data-detail-route="/detail/review"]')),true,'Evidence inbox is a full-screen detail');
+      await waitFor(()=>tab.invoke(()=>location.pathname.endsWith('/detail/review')&&!!document.querySelector('[data-detail-route="/detail/review"]')),'standalone inbox route');
+      assert.equal(await tab.invoke(()=>!document.querySelector('[data-testid="mobile-home"],dialog.mc-section-detail')),true,'Inbox replaces Home instead of covering it');
     }
     await expectText(tab,'Needs review','document review inbox on Home');
     const inbox=await tab.invoke(function(){

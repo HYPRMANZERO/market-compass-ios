@@ -18,7 +18,8 @@ test('Spend replaces Markets on primary tabs, with Markets still in the menu',()
  assert.match(nav,/href: '\/expenses', label: 'Spend'/);
  assert.doesNotMatch(nav,/href: '\/markets'/);
  assert.match(app,/\['\/', '\/expenses', '\/assistant'\].includes\(item.href\)/);
- assert.match(app,/\['\/','\/expenses','\/assistant'\].includes\(path\)/);
+ assert.match(app,/\['\/','\/expenses','\/assistant'\].includes\(activePath\)/);
+ assert.match(app,/const activePath=path.startsWith\('\/expenses\/'\)\?'\/expenses':path/);
  assert.match(app,/label:'Markets',href:'\/markets'/);
  assert.match(app,/<Route path="\/markets"/);
 });

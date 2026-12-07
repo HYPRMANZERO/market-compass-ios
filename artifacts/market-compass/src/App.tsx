@@ -1315,6 +1315,7 @@ function ExpenseLedger({data,setData,initialSection}:{data:WorkspaceData;setData
   // A mobile-first workflow: documents and parsing first, then the dated
   // transaction ledger, then the read-only planning evidence checklist.
   const [section,setSection]=useState<SpendSection>(initialSection??((data.expenseEntries??[]).length?'activity':'documents'));
+  useEffect(()=>{if(initialSection)setSection(initialSection);},[initialSection]);
   const docs=Array.isArray(data.localFinanceDocuments)?data.localFinanceDocuments:[];
   const ledger=Array.isArray(data.expenseEntries)?data.expenseEntries:[];
   const options=[

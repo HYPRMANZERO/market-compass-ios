@@ -191,6 +191,7 @@ try{
   await js(()=>document.querySelector('[data-detail-back]').click());
   await until(()=>js(()=>!!document.querySelector('[data-testid="mobile-home"]')),'return Home from report');
   await js(function(){const trigger=document.querySelector('[data-testid="route-link-review"]');if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
+  await until(()=>js(()=>!!document.querySelector('[data-detail-route="/detail/review"] .mc-evidence-inbox')),'standalone inbox mounted');
   const reviewInbox=await js(function(){
     const section=document.querySelector('.mc-evidence-inbox');
     if(!section)return null;

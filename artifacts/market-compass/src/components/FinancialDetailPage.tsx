@@ -36,7 +36,7 @@ export function FinancialDetailPage({path,children}:{path:DetailPath;children:Re
   const back=()=>{
     const previous=window.history.state?.mcDetailParent;
     // Only our own known parent locations may be used for history navigation.
-    if(previous===meta.parent||(path==='/detail/allocation'&&previous==='/expenses'))window.history.back();
+    if(previous===meta.parent)window.history.back();
     else navigate(meta.parent,{replace:true});
   };
   return <div className="mc-financial-page" data-testid="financial-detail-page" data-detail-route={path}>
