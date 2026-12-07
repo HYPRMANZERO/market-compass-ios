@@ -11,7 +11,8 @@ test('original PWA keeps its own features and a visible account action portal',a
   assert.match(app,/mc-add-debt-account/);
   assert.match(app,/Save account/);
   assert.match(app,/saved accounts stay collapsed|Existing accounts stay collapsed/);
-  assert.match(app,/<Route path="\/banks">/);
+  assert.match(app,/path==='\/banks'\?\{[^]*?content:<BankCarousel/);
+  assert.match(home,/href:'\/banks'/);
 });
 test('public assistant has compact controls without the bulky voice card',async()=>{
   const [voice,css]=await Promise.all([read('src/components/VoiceAssistant.tsx'),read('src/ionic-shell.css')]);
@@ -21,8 +22,10 @@ test('public assistant has compact controls without the bulky voice card',async(
   assert.match(css,/mc-assistant-dock-card/);
 });
 test('bank logos resolve with fallback only after image load failure',async()=>{
-  const [home,bank]=await Promise.all([read('src/components/MobileOverview.tsx'),read('src/components/BankCarousel.tsx')]);
-  assert.match(home,/<BankCarousel compact/);
+  const [home,bank,app]=await Promise.all([read('src/components/MobileOverview.tsx'),read('src/components/BankCarousel.tsx'),read('src/App.tsx')]);
+  assert.match(home,/href:'\/banks'/);
+  assert.doesNotMatch(home,/<BankCarousel/);
+  assert.match(app,/path==='\/banks'\?\{[^]*?content:<BankCarousel/);
   assert.match(bank,/\{failed\?<Landmark/);
   assert.match(bank,/onError=\{\(\)=>setFailed\(true\)\}/);
   const svg=await read('public/bank-logos/absa.svg');
