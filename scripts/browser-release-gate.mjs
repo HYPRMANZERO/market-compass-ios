@@ -375,7 +375,7 @@ async function main(){
     });
     assert.ok(uploadClose.refused&&uploadClose.closed&&uploadClose.focusRestored&&uploadClose.fullscreen,'Home upload retains explicit close confirmation and full-screen layout: '+JSON.stringify(uploadClose));
     await waitFor(()=>tab.invoke(()=>!document.querySelector('#mc-home-upload #mc-financial-files')),'Home importer unmounted after confirmed close');
-    if(process.env.VITE_MC_EDITION!=='finance'){
+    {
       await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Banks and documents')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Bank detail trigger missing');trigger.click();});
       await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Banks and documents"] [data-testid="bank-option-standard-bank"]').click());
       await tab.invoke(function(){const button=[...document.querySelectorAll('dialog[open][aria-label="Banks and documents"] button')].find(b=>b.innerText.includes('Import statement'));if(!button)throw Error('Bank import action missing');button.click();});
@@ -524,19 +524,19 @@ async function main(){
     await assertDocumentScrolling(tab,'Spend on a 390px iPhone-sized viewport');
     console.log('PASS: Ionic Spend can scroll through transaction history and page sections');
     await tab.invoke(function(){ const choices=[...document.querySelectorAll('ion-segment-button')]; const item=choices.find(x=>x.value==='activity'||x.textContent?.includes('Activity')); if(!item)throw Error('Ionic Spend Activity tab missing: '+choices.length+' segments; nav='+!!document.querySelector('nav[aria-label="Spend sections"]')); item.click(); });
-    if(process.env.VITE_MC_EDITION!=='finance'){
+    {
       await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Income allocation')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Income allocation detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Income allocation"]')),true,'Personal allocation opens in full-screen detail');
+      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Income allocation"]')),true,'Allocation opens in full-screen detail');
     }
     await expectText(tab,'Where your income goes','salary-cycle allocation panel');
     assert.equal(await tab.invoke(function(){const el=document.querySelector('[aria-label="Spend and income allocation"]');return !!el&&el.getBoundingClientRect().width>0;}),true,'salary allocation is visible in Spend activity');
-    if(process.env.VITE_MC_EDITION!=='finance')await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Income allocation"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Income allocation"] [data-section-back]').click());
     await tab.invoke(function(){document.querySelector('[aria-label="Mobile app tabs"] a[aria-label="Overview"]')?.click();});
     await expectText(tab,'Quick actions','Home after allocation review');
     console.log('PASS: banking-style quick menu, account action sheet and income allocation route');
-    if(process.env.VITE_MC_EDITION!=='finance'){
+    {
       const hidden=await tab.invoke(()=>{const panel=document.querySelector('.mc-financial-pulse');return !!panel&&panel.getBoundingClientRect().width===0;});
-      assert.equal(hidden,true,'Personal monthly breakdown must be hidden until opened');
+      assert.equal(hidden,true,'Monthly breakdown must be hidden until opened');
       await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Financial Pulse breakdown')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Financial Pulse detail trigger missing');trigger.click();});
     }
     const pulseUi=await tab.invoke(function(){
@@ -585,7 +585,7 @@ async function main(){
       });
       await writeFile(process.env.MC_TEST_PULSE_SCREENSHOT,Buffer.from(frame.data,'base64'));
     }
-    if(process.env.VITE_MC_EDITION!=='finance')await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Financial Pulse breakdown"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Financial Pulse breakdown"] [data-section-back]').click());
     console.log('PASS: Bootstrap mobile grid, finance card, quick actions, privacy and four-tab Menu shell');
     if(process.env.MC_TEST_SCREENSHOT){
       // Captures only the fabricated, isolated test vault; never capture owner data.
@@ -1282,9 +1282,9 @@ async function main(){
     await tab.invoke(function(){
       document.querySelector('a[aria-label="Go to Market Compass home"]')?.click();
     });
-    if(process.env.VITE_MC_EDITION!=='finance'){
+    {
       await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Review inbox')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Review inbox detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Review inbox"]')),true,'Personal evidence inbox is a full-screen detail');
+      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Review inbox"]')),true,'Evidence inbox is a full-screen detail');
     }
     await expectText(tab,'Needs review','document review inbox on Home');
     const inbox=await tab.invoke(function(){
@@ -1299,7 +1299,7 @@ async function main(){
     assert.ok(inbox.nums[0]>=1,'document evidence needs explicit owner review');
     assert.equal(inbox.nums[1],0,'import must not auto-post Spend entries');
     assert.equal(inbox.overflow,false,'review inbox cannot overflow iPhone width');
-    if(process.env.VITE_MC_EDITION!=='finance')await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Review inbox"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Review inbox"] [data-section-back]').click());
     await tab.invoke(function(){
       const link=[...document.querySelectorAll('a')]
         .find(a=>a.getAttribute('href')?.endsWith('/expenses'));
