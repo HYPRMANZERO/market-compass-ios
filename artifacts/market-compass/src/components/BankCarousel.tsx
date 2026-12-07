@@ -26,24 +26,25 @@ function BankMark({bank}:{bank:Bank}){
 }
 
 export default function BankCarousel({
-  compact = false, onImportDocuments, onAddAccount,
+  compact = false, page=false, onImportDocuments, onAddAccount,
 }: {
   compact?: boolean;
+  page?:boolean;
   onImportDocuments?: () => void;
   onAddAccount?: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const chosen = banks.find(bank => bank.id === selected);
-  return <section className="rounded-2xl border border-border bg-card p-4 shadow-sm" aria-label="Choose a South African bank" data-testid="bank-carousel">
+  return <section className={page?"min-w-0 mc-page-report":"rounded-2xl border border-border bg-card p-4 shadow-sm"} aria-label="Choose a South African bank" data-testid="bank-carousel">
     <div className="mb-3 flex items-start justify-between gap-3">
       <div>
         <div className="flex items-center gap-2"><Landmark size={18} aria-hidden="true" className="text-primary"/><h2 className="text-[15px] font-bold">Choose your bank</h2></div>
-        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">Swipe to browse South African banks and account providers.</p>
+        <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{page?'Choose a South African bank or account provider.':'Swipe to browse South African banks and account providers.'}</p>
       </div>
       <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[10px] font-medium text-muted-foreground">Statements</span>
     </div>
-    <div role="list" aria-label="South African banking providers" className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-1 pb-3 [scrollbar-width:thin]" style={{WebkitOverflowScrolling: 'touch'}}>
-      {banks.map(bank => <div role="listitem" key={bank.id} className="w-[116px] min-w-[116px] snap-start sm:w-[132px] sm:min-w-[132px]">
+    <div role="list" aria-label="South African banking providers" className={page?"grid grid-cols-3 gap-2 pb-3 sm:grid-cols-4":"-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-1 pb-3 [scrollbar-width:thin]"} style={{WebkitOverflowScrolling: 'touch'}}>
+      {banks.map(bank => <div role="listitem" key={bank.id} className={page?"min-w-0":"w-[116px] min-w-[116px] snap-start sm:w-[132px] sm:min-w-[132px]"}>
         <button type="button" aria-label={`Select ${bank.name}`} aria-pressed={selected === bank.id} data-testid={`bank-option-${bank.id}`}
           onClick={() => setSelected(bank.id)} className={`flex min-h-[122px] w-full flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-3 text-center transition-colors ${selected === bank.id ? 'border-primary bg-primary/10 ring-2 ring-primary/20' : 'border-border bg-background active:bg-muted'}`}>
           <BankMark bank={bank}/>

@@ -1,4 +1,7 @@
 import CompactSection from './components/DetailScreen';
+import {DetailLink,FinancialDetailPage,isDetailPath} from './components/FinancialDetailPage';
+import EvidenceReviewInbox from '@/components/EvidenceReviewInbox';
+import MarketSnapshotPage from '@/components/MarketSnapshotPage';
 import { type ChangeEvent, type Dispatch, type FormEvent, type ReactNode, type SetStateAction, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -409,9 +412,6 @@ function VaultScreen({ vault }: { vault: ReturnType<typeof useWorkspaceVault> })
 // Product edition is selected at build time where available. Server privileges are independent.
 const isFinanceEdition = () => currentAssistantEdition() === 'finance';
 
-function FinancialDetail({title,summary,children}:{title:string;summary:string;children:ReactNode}){
-  return <CompactSection title={title} summary={summary}>{children}</CompactSection>;
-}
 
 const navItems = [
   { href: '/', label: 'Overview', icon: Compass },
@@ -460,7 +460,8 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
   const [menuOpen,setMenuOpen]=useState(false);
   const [path,navigate] = useLocation();
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
-  const active = navItems.find((item) => item.href === path) ?? ({href:path,label:path==='/markets'?'Markets':'Menu'});
+  const activePath=path.startsWith('/expenses/')?'/expenses':path;
+  const active = navItems.find((item) => item.href === activePath) ?? ({href:path,label:path==='/markets'?'Markets':'Menu'});
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener('online', update);
@@ -562,9 +563,9 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
         </Link>
         <div className="mt-11 px-3 text-[10px] font-semibold uppercase tracking-[.22em] text-sidebar-foreground/40">Your workspace</div>
         <nav className="mt-3 space-y-1" aria-label="Desktop main navigation">
-          {navItems.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={path === href ? 'page' : undefined}
+          {navItems.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={activePath === href ? 'page' : undefined}
             data-testid={`link-nav-${label.toLowerCase().replaceAll(' ', '-')}`}
-            className={`flex min-h-11 items-center gap-3 rounded-lg px-3 py-3 text-[13px] transition-colors ${path === href ? 'bg-sidebar-accent text-sidebar-foreground' : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}>
+            className={`flex min-h-11 items-center gap-3 rounded-lg px-3 py-3 text-[13px] transition-colors ${activePath === href ? 'bg-sidebar-accent text-sidebar-foreground' : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}>
             <Icon size={17} strokeWidth={1.7}/><span className="flex-1">{label}</span>
             {label === 'Drafts' && pending > 0 && <span className="mono rounded-full bg-sidebar-primary px-2 py-0.5 text-[10px] text-sidebar-primary-foreground">{pending}</span>}
           </Link>)}
@@ -638,7 +639,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
       <nav aria-label="Mobile app tabs" className="mc-mobile-tabbar fixed inset-x-0 bottom-0 z-40 lg:hidden">
        <div className="fin-dock">
          {navItems.filter(item => ['/', '/expenses', '/assistant'].includes(item.href)).map(({ href, label, icon: Icon }) => {
-           const selected = href === path;
+           const selected = href === activePath;
            const short = label === 'Overview' ? 'Home' : label === 'Local assistant' ? 'AI' : label;
            return <Link key={href} href={href} aria-current={selected ? 'page' : undefined} aria-label={label}
              data-testid={`mobile-nav-${href === '/' ? 'home' : href.slice(1)}`}
@@ -648,7 +649,7 @@ function AppShell({ children, pending, currency, onImportDocuments, onAddAccount
            </Link>;
          })}
          <button type="button" data-testid="mobile-nav-menu" data-menu="true" aria-label="Open Market Compass menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(true)}
-           className={`mc-tab-link fin-tab fin-tab-menu ${menuOpen || !['/','/expenses','/assistant'].includes(path) ? 'is-active' : ''}`}>
+           className={`mc-tab-link fin-tab fin-tab-menu ${menuOpen || !['/','/expenses','/assistant'].includes(activePath) ? 'is-active' : ''}`}>
            <span className="fin-tab-icon"><Menu size={21} strokeWidth={2.1}/></span>
            <span className="fin-tab-label">Menu</span>
            {pending > 0 && <span className="fin-tab-badge">{pending > 99 ? '99+' : pending}</span>}
@@ -756,13 +757,11 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
           onApplyEntries={approved=>setData(old=>({...old,expenseEntries:approved}))}
         /></Suspense>}
     </CompactSection>
-    <FinancialDetail title="Debt repayment progress" summary="Review recorded repayments and saved debt balances"><DebtRepaymentProgress entries={entries} accounts={data.accounts} currency={data.currency}/></FinancialDetail>
+    <DetailLink to="/detail/repayments" title="Debt repayment progress" summary="Review recorded repayments and saved debt balances"/>
     <FinancialPulseMini entries={entries} currency={data.currency}/>
       <div className="mb-5 hidden lg:block"><FinancialPulse entries={entries} documents={docs}
       currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/></div>
-    <FinancialDetail title="Financial evidence" summary="Review your saved records and planning evidence"><HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]}
-      settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]}
-      budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/></FinancialDetail>
+    <DetailLink to="/detail/evidence" title="Financial evidence" summary="Review your saved records and planning evidence"/>
     <CompactSection title="Accounts and evidence" summary="Source status, linked transactions and account review">
     <FinancialSourceStatusPanel entries={entries} documents={docs}/>
     <AccountTransactionHistory accounts={data.accounts} entries={entries} currency={data.currency}
@@ -1312,10 +1311,10 @@ function Drafts({ data, setData }: { data: WorkspaceData; setData: Dispatch<SetS
 }
 
 type SpendSection='documents'|'activity'|'plan';
-function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetStateAction<WorkspaceData>>}){
+function ExpenseLedger({data,setData,initialSection}:{data:WorkspaceData;setData:Dispatch<SetStateAction<WorkspaceData>>;initialSection?:SpendSection}){
   // A mobile-first workflow: documents and parsing first, then the dated
   // transaction ledger, then the read-only planning evidence checklist.
-  const [section,setSection]=useState<SpendSection>((data.expenseEntries??[]).length?'activity':'documents');
+  const [section,setSection]=useState<SpendSection>(initialSection??((data.expenseEntries??[]).length?'activity':'documents'));
   const docs=Array.isArray(data.localFinanceDocuments)?data.localFinanceDocuments:[];
   const ledger=Array.isArray(data.expenseEntries)?data.expenseEntries:[];
   const options=[
@@ -1405,7 +1404,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           })}/>
         </CompactSection>
         <CompactSection title="Spending categories" summary="View spending by category and imported evidence"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending categories?</p>}><SpendingPortfolio entries={ledger} documents={docs} currency={data.currency}/></Suspense></CompactSection>
-        <FinancialDetail title="Income allocation" summary="Review recorded income and allocations"><IncomeAllocation entries={ledger} currency={data.currency}/></FinancialDetail>
+        <DetailLink to="/detail/allocation" title="Income allocation" summary="Review recorded income and allocations"/>
         <div className="rounded-2xl border border-border bg-card px-4 py-3">
           <p className="text-[12px] font-semibold">Transactions you have recorded or approved</p>
           <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
@@ -1417,7 +1416,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           onAssign={(id,accountId)=>setData(old=>old.accounts.some(account=>account.id===accountId)?{
             ...old,expenseEntries:old.expenseEntries.map(entry=>entry.id===id?{...entry,debtAccountId:accountId}:entry)
           }:old)}/></CompactSection>
-        <FinancialDetail title="Full transaction ledger" summary="Add, edit and review salary-cycle transactions"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending history?</p>}><MonthlyExpenses
+        <CompactSection title="Full transaction ledger" summary="Add, edit and review salary-cycle transactions"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending history?</p>}><MonthlyExpenses
           entries={ledger}
           settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}
           desktopAi={data.desktopAi??DEFAULT_DESKTOP_AI}
@@ -1435,7 +1434,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           }))}
           onDelete={id=>setData(old=>({...old,expenseEntries:(old.expenseEntries??[]).filter(e=>e.id!==id)}))}
           onSettingsChange={next=>setData(old=>({...old,expenseSettings:next}))}
-        /></Suspense></FinancialDetail>
+        /></Suspense></CompactSection>
       </>}
       {section==='plan'&&<>
         <FinancialReadinessChecklist data={data} />
@@ -1656,17 +1655,29 @@ function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   const [recoveryOpen,setRecoveryOpen]=useState(false);
   const pending = data.drafts.filter((draft) => draft.status === 'pending').length;
   if(path==='/build-tracker'&&!isFinanceEdition())return <RoutedErrorBoundary><BuildTrackerPage/></RoutedErrorBoundary>;
-  return <RoutedErrorBoundary><AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
+  const detail=isDetailPath(path)?path:null;
+  const entries=data.expenseEntries??[],docs=data.localFinanceDocuments??[];
+  return <RoutedErrorBoundary>{detail?<FinancialDetailPage key={detail} path={detail}>
+    {detail==='/detail/banks'&&<BankCarousel page onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/>}
+    {detail==='/detail/review'&&<EvidenceReviewInbox page entries={entries} documents={docs} currency={data.currency} currencyReviewRequired={Boolean(data.currencyReviewRequired)}/>}
+    {detail==='/detail/pulse'&&<FinancialPulse page entries={entries} documents={docs} currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/>}
+    {detail==='/detail/repayments'&&<DebtRepaymentProgress page entries={entries} accounts={data.accounts} currency={data.currency}/>}
+    {detail==='/detail/evidence'&&<HomeFinancialEvidence page documents={docs} entries={entries} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]} budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/>}
+    {detail==='/detail/allocation'&&<IncomeAllocation page entries={entries} currency={data.currency}/>}
+    {detail==='/detail/market'&&<MarketSnapshotPage market={data.marketCache} currency={data.currency} fxQuote={data.marketCache?data.fxRates?.[fxKey(data.marketCache.currency,data.currency)]??null:null}/>}
+  </FinancialDetailPage>:<AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
     <Route path="/"><Overview data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)} onRecoverVault={()=>setRecoveryOpen(true)} onAddAccount={addAccount}/></Route>
     <Route path="/markets"><Markets data={data} setData={setData} /></Route>
     <Route path="/debt"><Debt data={data} setData={setData} /></Route>
+    <Route path="/expenses/activity"><ExpenseLedger data={data} setData={setData} initialSection="activity" /></Route>
+    <Route path="/expenses/documents"><ExpenseLedger data={data} setData={setData} initialSection="documents" /></Route>
     <Route path="/expenses"><ExpenseLedger data={data} setData={setData} /></Route>
     <Route path="/drafts"><Drafts data={data} setData={setData} /></Route>
     <Route path="/assistant"><Assistant data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)}/></Route>
     <Route path="/banks"><div className="mx-auto max-w-2xl"><PageIntro eyebrow="Accounts" title="Choose your bank" description="Organize account documents; secure live bank connections are not enabled."/><BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/></div></Route>
     <Route path="/build-tracker"><NotFound/></Route>
     <Route component={NotFound} />
-  </Switch>{path!=='/assistant'&&<div className="mt-8"><BackupControls vault={vault} /></div>}</AppShell>
+  </Switch>{path!=='/assistant'&&<div className="mt-8"><BackupControls vault={vault} /></div>}</AppShell>}
     {importOpen&&<div role="presentation" className="fixed inset-0 z-[75] flex items-end justify-center bg-black/65 px-2 pt-4 pb-[calc(10px+env(safe-area-inset-bottom))] sm:items-center" onClick={()=>{if(window.confirm('Close document review? Any unsaved review progress will be discarded.'))setImportOpen(false);}}>
       <section role="dialog" aria-modal="true" aria-label="Import and review financial documents" className="flex max-h-[90dvh] w-full max-w-[640px] flex-col overflow-hidden rounded-[24px] border border-border bg-card shadow-2xl" onClick={event=>event.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
