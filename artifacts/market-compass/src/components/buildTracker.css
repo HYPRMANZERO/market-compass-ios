@@ -19,3 +19,16 @@
 @media(display-mode:standalone){.cbt-header{padding-top:calc(18px + env(safe-area-inset-top,0px))}.cbt-tabs{padding-bottom:max(14px,env(safe-area-inset-bottom,0px))}}
 .cbt-standalone{position:fixed;inset:0;height:100%;overscroll-behavior:none}.cbt-standalone #tracker-root{height:100%}.cbt-standalone #tracker-root.cbt{height:100dvh}
 .dark .cbt .cbt-status-S{color:#9dbdff}.dark .cbt .cbt-status-P,.dark .cbt .cbt-amber{color:#f4c86a}.dark .cbt .cbt-status-V{color:#7fe3b0}.dark .cbt .cbt-status-O{color:#a8b7c8}.dark .cbt .cbt-status-W{color:#c5b5ff}.dark .cbt .cbt-status-B{color:#ffa39c}.dark .cbt .cbt-chip,.dark .cbt .cbt-input{background:var(--cbt-card)}
+
+/* Roadmap list and task page are separate views within the shared app shell. */
+.cbt .cbt-task-link{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto 14px;align-items:center;text-align:left;background:transparent;border:0;border-top:1px solid var(--cbt-border);border-radius:0;color:var(--cbt-ink);padding:12px 0;min-height:58px;gap:8px;touch-action:manipulation}
+.cbt-task-link:active{background:var(--fin-line-soft,#eff2f8)}
+.cbt-task-link .cbt-task-desc{gap:3px}
+.cbt-chevron{font-size:22px;color:var(--cbt-muted);line-height:1}
+.cbt-task-page{display:grid;gap:12px;padding:4px 2px 20px}
+.cbt .cbt-task-back{justify-self:start;min-height:44px;background:transparent;color:var(--cbt-green);border:0;padding:8px 0;font-weight:750}
+.cbt-task-heading{font-size:24px;line-height:1.2;font-weight:800;overflow-wrap:anywhere}
+.cbt-task-page>.cbt-chip{justify-self:start}
+.cbt-task-section{display:grid;gap:8px;padding:16px 0;border-top:1px solid var(--cbt-border)}
+.cbt-task-event{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--cbt-border);overflow-wrap:anywhere}
+.cbt-task-link:focus-visible,.cbt-task-back:focus-visible{outline:2px solid var(--cbt-green);outline-offset:3px}
