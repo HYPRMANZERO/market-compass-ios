@@ -91,7 +91,10 @@ test('mobile UI shows review selectors, provenance, links and no imaginary bank 
     /Not connected · No automatic sync/,/Missing entries do not mean zero/,
     /maskDocumentPII\(entry.description\)/,/aria-label="Monthly financial review"/
   ])assert.match(ui,check);
-  assert.match(home,/<FinancialPulse entries=\{entries\} documents=\{documents\}/);
+  assert.match(home,/href:'\/financial-pulse'/);
+  assert.doesNotMatch(home,/<FinancialPulse /);
+  assert.match(app,/path==='\/financial-pulse'\?\{[^]*?content:<FinancialPulse entries=\{data\.expenseEntries\?\?\[\]\} documents=\{data\.localFinanceDocuments\?\?\[\]\}/);
+  assert.match(app,/detailPage\?<RoutedFinancePage/);
   assert.match(app,/entries=\{entries\} documents=\{docs\} expenseSettings=/);
   assert.match(app,/hidden lg:block"><FinancialPulse/);
 });
