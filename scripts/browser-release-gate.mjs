@@ -386,6 +386,21 @@ async function main(){
       await expectText(tab,'Quick actions','Home after bank review');
       console.log('PASS: bank route hands off to the visible document importer');
     }
+    for(const path of ['/debt-repayments','/financial-evidence','/market-snapshot']){
+      await tab.invoke(function(path){
+        const link=[...document.querySelectorAll('a[data-report-link]')].find(a=>a.dataset.reportLink===path&&a.getBoundingClientRect().width>0&&a.getBoundingClientRect().height>0);
+        if(!link)throw Error('Visible report link missing: '+path);link.click();
+      },path);
+      await waitFor(()=>tab.invoke(()=>!!document.querySelector('[data-testid="routed-finance-page"]')),'report route '+path);
+      const report=await tab.invoke(function(){
+        const page=document.querySelector('[data-testid="routed-finance-page"]');
+        return {heading:!!page?.querySelector('h1'),dialog:!!page?.closest('dialog'),home:!!document.querySelector('[data-testid="mobile-home"]'),back:!!page?.querySelector('[data-section-back]')};
+      });
+      assert.ok(report.heading&&!report.dialog&&!report.home&&report.back,'Report must replace the dashboard: '+path);
+      await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
+      await expectText(tab,'Quick actions','Home after report '+path);
+    }
+    console.log('PASS: financial reports use independent pages and return to Home');
     console.log('PASS: unlocked Ionic Home supports real vertical page scrolling with sticky header');
     // Market Data Saver is opt-in and never changes encrypted finance records.
     await tab.invoke(function(){
@@ -539,12 +554,13 @@ async function main(){
     console.log('PASS: Ionic Spend can scroll through transaction history and page sections');
     await tab.invoke(function(){ const choices=[...document.querySelectorAll('ion-segment-button')]; const item=choices.find(x=>x.value==='activity'||x.textContent?.includes('Activity')); if(!item)throw Error('Ionic Spend Activity tab missing: '+choices.length+' segments; nav='+!!document.querySelector('nav[aria-label="Spend sections"]')); item.click(); });
     {
-      await tab.invoke(function(){const trigger=[...document.querySelectorAll('button.mc-section-link')].find(b=>b.innerText.includes('Income allocation')&&b.getBoundingClientRect().width>0);if(!trigger)throw Error('Income allocation detail trigger missing');trigger.click();});
-      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Income allocation"]')),true,'Allocation opens in full-screen detail');
+      await tab.invoke(function(){const link=document.querySelector('a[data-report-link="/income-allocation"]');if(!link)throw Error('Income allocation route missing');link.click();});
+      await waitFor(()=>tab.invoke(()=>!!document.querySelector('[data-testid="routed-finance-page"]')),'Income allocation route');
+      assert.equal(await tab.invoke(()=>!!document.querySelector('dialog[open][aria-label="Income allocation"]')),false,'Allocation uses a page');
     }
     await expectText(tab,'Where your income goes','salary-cycle allocation panel');
     assert.equal(await tab.invoke(function(){const el=document.querySelector('[aria-label="Spend and income allocation"]');return !!el&&el.getBoundingClientRect().width>0;}),true,'salary allocation is visible in Spend activity');
-    await tab.invoke(()=>document.querySelector('dialog[open][aria-label="Income allocation"] [data-section-back]').click());
+    await tab.invoke(()=>document.querySelector('[data-testid="routed-finance-page"] [data-section-back]').click());
     await tab.invoke(function(){document.querySelector('[aria-label="Mobile app tabs"] a[aria-label="Overview"]')?.click();});
     await expectText(tab,'Quick actions','Home after allocation review');
     console.log('PASS: banking-style quick menu, account action sheet and income allocation route');
