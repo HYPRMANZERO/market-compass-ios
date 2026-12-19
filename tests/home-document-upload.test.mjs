@@ -28,8 +28,9 @@ test('Home upload uses the SAME saved encrypted documents and approved ledger as
     assert.match(view,/removeLocalFinanceDocument/);
     assert.match(view,/onApplyEntries=\{approved=>setData\(old=>\(\{\.\.\.old,expenseEntries:approved\}\)\)\}/);
   }
-  assert.match(home,/localFinanceDocuments\?\?\[\]/);
-  assert.match(home,/expenseEntries\?\?\[\]/);
+  assert.match(home,/Array\.isArray\(data\.localFinanceDocuments\)/);
+  assert.match(home,/Array\.isArray\(data\.expenseEntries\)/);
+  assert.match(app,/path==='\/financial-evidence'.*documents=\{data\.localFinanceDocuments\?\?\[\]\} entries=\{data\.expenseEntries\?\?\[\]\}/);
   assert.doesNotMatch(home,/localStorage\.setItem|fetch\(|sendBeacon\(/);
 });
 
