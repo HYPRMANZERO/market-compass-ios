@@ -1,19 +1,16 @@
 import DetailScreen from './DetailScreen';
-import type {ReactNode} from 'react';
-function FinancialDetail({title,summary,children,onOpenChange}:{title:string;summary:string;children:ReactNode;onOpenChange?:(open:boolean)=>void}){
-  return <DetailScreen title={title} summary={summary} onOpenChange={onOpenChange}>{children}</DetailScreen>;
-}
+import {FinancialReportLink} from './FinancialReportLink';
 import {useEffect,useState} from 'react';
 import {IonCard,IonList} from '@ionic/react';
 import {
-  Activity, ArrowRight, ArrowUpRight, FileClock,
+  ArrowRight, ArrowUpRight, FileClock,
   FileText, Landmark, Plus, ReceiptText, ShieldCheck,
   Sparkles, WalletCards, X
 } from 'lucide-react';
 import { Link } from 'wouter';
 import {createPortal} from 'react-dom';
 import type { MarketSeries } from '@workspace/api-client-react';
-import { approximateLocalValue, type FxReference } from '@/lib/fxRates';
+import type { FxReference } from '@/lib/fxRates';
 import { maskDocumentPII } from '@/lib/documentIntelligence';
 import FinancialSpaceHero from '@/components/FinancialSpaceHero';
 import {recurringPatterns} from '@/lib/historicalRecurring';
@@ -56,14 +53,6 @@ const money = (amount: number, currency: string) => {
     return `${currency} ${amount.toFixed(2)}`;
   }
 };
-const latestDay = (market: MarketSeries) => {
-  const last = market.candles?.at(-1)?.date;
-  if (!last) return 'Unknown';
-  const date = new Date(last);
-  return Number.isNaN(date.getTime()) ? last : date.toLocaleDateString(undefined, {
-    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
-  });
-};
 const entered = (value: string) => {
   if (value.trim() === '') return null;
   const parsed = Number(value);
@@ -72,7 +61,7 @@ const entered = (value: string) => {
 
 export default function MobileOverview({
   currency,totalDebt,accountsCount,accounts=[],documentsCount=0,
-  approvedEntryCount=0,entries=[],documents=[],pendingDrafts,market,fxQuote,
+  approvedEntryCount=0,entries=[],documents=[],pendingDrafts,market,
   onImportDocuments,onRecoverVault,onAddAccount
 }: Props) {
   const [accountActionsOpen,setAccountActionsOpen]=useState(false);
@@ -85,9 +74,6 @@ export default function MobileOverview({
   const emptyFinancialWorkspace=accountsCount===0&&documentsCount===0&&approvedEntryCount===0;
   const recurringOutflows=recurringPatterns(entries,currency,localDate())
     .filter(p=>p.kind==='expense'||p.kind==='debt-payment');
-  const nativeClose = market?.candles?.at(-1)?.close;
-  const localClose = typeof nativeClose === 'number' && market
-    ? approximateLocalValue(nativeClose, market.currency, currency, fxQuote) : null;
   return <div className="mc-app-overview space-y-4 pb-3" data-testid="mobile-home">
     <FinancialSpaceHero
       currency={currency}
@@ -261,27 +247,7 @@ export default function MobileOverview({
       </div>}
     </section>
 
-    <FinancialDetail title="Market snapshot" summary={market?`${market.symbol} · saved history`:'Open saved market history'}><section className="mc-app-market" aria-label="Market snapshot">
-      <div className="mc-app-section-heading">
-        <h2><Activity size={18} aria-hidden="true"/> Market snapshot</h2>
-        <span className="mc-market-history-label">Historical only</span>
-      </div>
-      {market ? <div className="mt-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[20px] font-bold tracking-tight">{market.symbol}</span>
-          <span className="text-[11px] text-muted-foreground">{market.currency}</span>
-        </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">{market.candles?.length??0} saved daily candles · Last day {latestDay(market)} UTC</p>
-        {localClose!==null&&<div className="mc-market-value">
-          <span>{market.currency===currency?'Last saved close':'Approximate converted value'}</span>
-          <strong>{money(localClose,currency)}</strong>
-          {market.currency!==currency&&<small>Reference rate {fxQuote?.rateDate??'unavailable'} · Not executable</small>}
-        </div>}
-      </div> : <p className="mt-3 text-[12px] leading-5 text-muted-foreground">
-        No market history saved yet. Visit Markets to select a symbol and save dated prices.
-      </p>}
-      <Link href="/markets" className="mc-app-market-link">Open markets <ArrowRight size={16} aria-hidden="true"/></Link>
-    </section></FinancialDetail>
+    <FinancialReportLink to="/market-snapshot" summary={market?`${market.symbol} · saved history`:'Open saved market history'}/>
 
     {accountActionsOpen && createPortal(
       <div className="mc-quick-menu-layer fixed inset-0 z-[120] flex items-end justify-center bg-black/45" role="presentation" onClick={()=>setAccountActionsOpen(false)}>
