@@ -12,7 +12,8 @@ test('Home keeps earlier mobile overview and displays a first-class document upl
     'The main mobile banking overview should appear before the optional uploader');
   assert.match(home,/Upload financial documents/);
   assert.match(home,/<MobileOverview/);
-  assert.match(home,/<HomeFinancialEvidence/);
+  assert.match(home,/<FinancialReportLink to="\/financial-evidence"\/>/);
+  assert.match(app,/path==='\/financial-evidence'.*content:<HomeFinancialEvidence/);
   assert.match(home,/<HistoricalRecurringInsights/);
   assert.match(app,/<Route path="\/"><Overview data=\{data\} setData=\{setData\}/);
 });
