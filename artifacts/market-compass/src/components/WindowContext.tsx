@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ScreenContext from './ScreenContext';
 
 export default function WindowContext({ disabled, remaining, append }: {
   disabled: boolean;
@@ -51,5 +52,6 @@ export default function WindowContext({ disabled, remaining, append }: {
         onClick={() => { if (!blocked.current && text.length <= remaining) append(text); setName(''); }}>Add name to draft</button>
       <button type="button" className="min-h-11 underline" onClick={() => setName('')}>Discard</button>
     </>}
+    <ScreenContext disabled={disabled} remaining={remaining} append={append}/>
   </div>;
 }
