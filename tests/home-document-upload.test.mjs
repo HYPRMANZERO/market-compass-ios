@@ -12,7 +12,8 @@ test('Home keeps earlier mobile overview and displays a first-class document upl
     'The main mobile banking overview should appear before the optional uploader');
   assert.match(home,/Upload financial documents/);
   assert.match(home,/<MobileOverview/);
-  assert.match(home,/<HomeFinancialEvidence/);
+  assert.match(home,/<FinancialReportLink to="\/financial-evidence"\/>/);
+  assert.match(app,/path==='\/financial-evidence'.*content:<HomeFinancialEvidence/);
   assert.match(home,/<HistoricalRecurringInsights/);
   assert.match(app,/<Route path="\/"><Overview data=\{data\} setData=\{setData\}/);
 });
@@ -27,8 +28,9 @@ test('Home upload uses the SAME saved encrypted documents and approved ledger as
     assert.match(view,/removeLocalFinanceDocument/);
     assert.match(view,/onApplyEntries=\{approved=>setData\(old=>\(\{\.\.\.old,expenseEntries:approved\}\)\)\}/);
   }
-  assert.match(home,/localFinanceDocuments\?\?\[\]/);
-  assert.match(home,/expenseEntries\?\?\[\]/);
+  assert.match(home,/Array\.isArray\(data\.localFinanceDocuments\)/);
+  assert.match(home,/Array\.isArray\(data\.expenseEntries\)/);
+  assert.match(app,/path==='\/financial-evidence'.*documents=\{data\.localFinanceDocuments\?\?\[\]\} entries=\{data\.expenseEntries\?\?\[\]\}/);
   assert.doesNotMatch(home,/localStorage\.setItem|fetch\(|sendBeacon\(/);
 });
 

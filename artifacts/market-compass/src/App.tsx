@@ -48,6 +48,8 @@ import AccountTransactionHistory from '@/components/AccountTransactionHistory';
 import LedgerIntegrityPanel from '@/components/LedgerIntegrityPanel';
 import FinancialSourceStatusPanel from '@/components/FinancialSourceStatusPanel';
 import IncomeAllocation from '@/components/IncomeAllocation';
+import {FinancialReportLink} from '@/components/FinancialReportLink';
+import MarketSnapshotPage from '@/components/MarketSnapshotPage';
 // MonthlyExpenses loads only on its route.
 // SpendingPortfolio loads only on its route.
 const IonicSpendPreview=lazy(()=>import('@/components/IonicSpendPreview'));
@@ -757,13 +759,11 @@ function Overview({ data, setData, onImportDocuments, onRecoverVault, onAddAccou
           onApplyEntries={approved=>setData(old=>({...old,expenseEntries:approved}))}
         /></Suspense>}
     </CompactSection>
-    <FinancialDetail title="Debt repayment progress" summary="Review recorded repayments and saved debt balances"><DebtRepaymentProgress entries={entries} accounts={data.accounts} currency={data.currency}/></FinancialDetail>
+    <FinancialReportLink to="/debt-repayments"/>
     <FinancialPulseMini entries={entries} currency={data.currency}/>
       <div className="mb-5 hidden lg:block"><FinancialPulse entries={entries} documents={docs}
       currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/></div>
-    <FinancialDetail title="Financial evidence" summary="Review your saved records and planning evidence"><HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]}
-      settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]}
-      budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/></FinancialDetail>
+    <FinancialReportLink to="/financial-evidence"/>
     <CompactSection title="Accounts and evidence" summary="Source status, linked transactions and account review">
     <FinancialSourceStatusPanel entries={entries} documents={docs}/>
     <AccountTransactionHistory accounts={data.accounts} entries={entries} currency={data.currency}
@@ -1406,7 +1406,7 @@ function ExpenseLedger({data,setData}:{data:WorkspaceData;setData:Dispatch<SetSt
           })}/>
         </CompactSection>
         <CompactSection title="Spending categories" summary="View spending by category and imported evidence"><Suspense fallback={<p role="status" className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">Loading spending categories?</p>}><SpendingPortfolio entries={ledger} documents={docs} currency={data.currency}/></Suspense></CompactSection>
-        <FinancialDetail title="Income allocation" summary="Review recorded income and allocations"><IncomeAllocation entries={ledger} currency={data.currency}/></FinancialDetail>
+        <FinancialReportLink to="/income-allocation"/>
         <div className="rounded-2xl border border-border bg-card px-4 py-3">
           <p className="text-[12px] font-semibold">Transactions you have recorded or approved</p>
           <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
@@ -1643,7 +1643,7 @@ function BackupControls({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   </details>;
 }
 
-function RoutedFinancePage({title,summary,children}:{title:string;summary:string;children:ReactNode}){
+function RoutedFinancePage({title,summary,children,backTo="/"}:{title:string;summary:string;children:ReactNode;backTo?:string}){
   const heading=useRef<HTMLHeadingElement>(null);
   useLayoutEffect(()=>{
     window.scrollTo(0,0);
@@ -1651,7 +1651,7 @@ function RoutedFinancePage({title,summary,children}:{title:string;summary:string
   },[]);
   return <div className="mc-routed-finance-page min-h-[100dvh] bg-background text-foreground" data-testid="routed-finance-page">
     <header className="mc-routed-finance-header">
-      <Link href="/" data-section-back aria-label={'Back to Home from '+title} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
+      <Link href={backTo} data-section-back aria-label={'Back to '+(backTo==='/expenses'?'Spend':'Home')+' from '+title} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
         <ArrowRight size={20} className="rotate-180" aria-hidden="true"/>
       </Link>
       <div className="min-w-0"><h1 ref={heading} tabIndex={-1} id="mc-routed-finance-title" className="text-[16px] font-bold leading-5 outline-none">{title}</h1><p className="mt-1 text-[11px] leading-4 text-white/70">{summary}</p></div>
@@ -1677,8 +1677,12 @@ function UnlockedRouter({ vault }: { vault: ReturnType<typeof useWorkspaceVault>
   const detailPage=path==='/banks'?{title:'Banks and documents',summary:'Explore available account and document options',content:<BankCarousel onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}/>}:
     path==='/review-inbox'?{title:'Review inbox',summary:'Open items that need your attention',content:<EvidenceReviewInbox documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]} currency={data.currency} currencyReviewRequired={data.currencyReviewRequired}/>}:
     path==='/financial-pulse'?{title:'Financial Pulse breakdown',summary:'Review salary-cycle evidence and forecasts',content:<FinancialPulse entries={data.expenseEntries??[]} documents={data.localFinanceDocuments??[]} currency={data.currency} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS}/>}:
+    path==='/debt-repayments'?{title:'Debt repayment progress',summary:'Review recorded repayments and saved debt balances',content:<DebtRepaymentProgress entries={data.expenseEntries??[]} accounts={data.accounts??[]} currency={data.currency}/>}:
+    path==='/financial-evidence'?{title:'Financial evidence',summary:'Review your saved records and planning evidence',content:<HomeFinancialEvidence documents={data.localFinanceDocuments??[]} entries={data.expenseEntries??[]} settings={data.expenseSettings??DEFAULT_EXPENSE_SETTINGS} accounts={data.accounts??[]} budget={data.privateBudget??emptyPrivateBudget} currency={data.currency}/>}:
+    path==='/income-allocation'?{title:'Income allocation',summary:'Review recorded income and allocations',content:<IncomeAllocation entries={data.expenseEntries??[]} currency={data.currency}/>}:
+    path==='/market-snapshot'?{title:'Market snapshot',summary:'Open saved market history',content:<MarketSnapshotPage market={data.marketCache??null} currency={data.currency} fxQuote={data.marketCache?data.fxRates?.[fxKey(data.marketCache.currency,data.currency)]??null:null}/>}:
     null;
-  return <RoutedErrorBoundary>{detailPage?<RoutedFinancePage key={path} title={detailPage.title} summary={detailPage.summary}>{detailPage.content}</RoutedFinancePage>:<AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
+  return <RoutedErrorBoundary>{detailPage?<RoutedFinancePage key={path} title={detailPage.title} summary={detailPage.summary} backTo={path==='/income-allocation'?'/expenses':'/'}>{detailPage.content}</RoutedFinancePage>:<AppShell pending={pending} currency={data.currency} onImportDocuments={()=>setImportOpen(true)} onAddAccount={addAccount}><OfflineOnlyBanner /><Switch>
     <Route path="/"><Overview data={data} setData={setData} onImportDocuments={()=>setImportOpen(true)} onRecoverVault={()=>setRecoveryOpen(true)} onAddAccount={addAccount}/></Route>
     <Route path="/markets"><Markets data={data} setData={setData} /></Route>
     <Route path="/debt"><Debt data={data} setData={setData} /></Route>
