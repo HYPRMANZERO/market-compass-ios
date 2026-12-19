@@ -484,7 +484,7 @@ async function main(){
         window.__mcTrackerOriginalFetch=window.fetch;
         window.fetch=function(resource,init){
           if(String(resource)==='https://synthetic-test.example.ts.net:8443/api/status'){
-            return Promise.resolve(new Response(JSON.stringify({checkedAt:new Date().toISOString(),financeHold:true,host:{name:'Synthetic host',threads:4,ramFree:1000000000},roadmap:[{section:'Memory',items:[{id:1,title:'Personal, financial, research and outcome partitions with a very long task title',status:'S',note:'Long note for mobile layout validation'}]}],repos:[{name:'Synthetic repo',slug:'market-compass-ios',candidates:[{name:'feature/a-very-long-branch-name-with-no-spaces-for-wrap-validation',sha:'0123456789abcdef'}]}],history:[{at:new Date().toISOString(),type:'task-added',title:'Synthetic task'}]}),{headers:{'Content-Type':'application/json'}}));
+            return Promise.resolve(new Response(JSON.stringify({checkedAt:new Date().toISOString(),financeHold:true,host:{name:'Synthetic host',threads:4,ramFree:1000000000},roadmap:[{section:'Memory',items:[{id:1,title:'Personal, financial, research and outcome partitions with a very long task title',status:'S',note:'Long note for mobile layout validation'}]}],repos:[{name:'Synthetic repo',slug:'market-compass-ios',candidates:[{name:'feature/a-very-long-branch-name-with-no-spaces-for-wrap-validation',sha:'0123456789abcdef'}]}],history:[{at:new Date().toISOString(),type:'task-added',id:1,title:'Synthetic task',note:'Matching task history evidence'},{at:new Date().toISOString(),type:'task-note',id:2,note:'Unrelated task history evidence'}]}),{headers:{'Content-Type':'application/json'}}));
           }
           return window.__mcTrackerOriginalFetch.call(this,resource,init);
         };
@@ -497,6 +497,18 @@ async function main(){
       await waitFor(()=>tab.invoke(function(){return !!document.querySelector('.cbt-details[open] .cbt-chip');}),'expanded native roadmap');
       const layout=await tab.invoke(function(){const r=document.querySelector('.cbt'),row=document.querySelector('.cbt-task'),chip=row.querySelector('.cbt-chip'),d=document.querySelector('.cbt-scroll');return {width:r.getBoundingClientRect().width,viewport:innerWidth,noOverflow:document.documentElement.scrollWidth<=innerWidth+1&&d.scrollWidth<=d.clientWidth+1&&chip.getBoundingClientRect().right<=row.getBoundingClientRect().right+1,scroll:getComputedStyle(d).overflowY}});
       assert.ok(layout.noOverflow&&Math.abs(layout.width-layout.viewport)<=1&&layout.scroll==='auto','native tracker must fit viewport: '+JSON.stringify(layout));
+      const taskNav=await tab.invoke(function(){
+        const row=document.querySelector('[data-task-id="1"]');
+        const compact=!!row&&!row.textContent.includes('Long note for mobile layout validation');
+        row.click();
+        const page=document.querySelector('[data-testid="tracker-task-page"]');
+        const result={compact,open:!!page,notModal:!!page&&!page.closest('dialog'),listGone:!document.querySelector('.cbt-filters'),note:page?.textContent.includes('Long note for mobile layout validation'),history:page?.textContent.includes('Matching task history evidence'),unrelated:page?.textContent.includes('Unrelated task history evidence'),focused:document.activeElement?.hasAttribute('data-task-heading'),dock:document.querySelector('.cbt-tab[aria-current="page"]')?.textContent};
+        page.querySelector('[aria-label="Back to roadmap"]').click();
+        result.returned=!!document.querySelector('.cbt-details[open] [data-task-id="1"]')&&!document.querySelector('[data-testid="tracker-task-page"]');
+        result.focusRestored=document.activeElement?.dataset.taskId==='1';
+        return result;
+      });
+      assert.ok(taskNav.compact&&taskNav.open&&taskNav.notModal&&taskNav.listGone&&taskNav.note&&taskNav.history&&!taskNav.unrelated&&taskNav.focused&&taskNav.dock==='Roadmap'&&taskNav.returned&&taskNav.focusRestored,'Tracker task navigation, scoped evidence and focus restoration: '+JSON.stringify(taskNav));
       await tab.invoke(function(){[...document.querySelectorAll('.cbt-tab')].find(b=>b.textContent==='History').click()});
       await expectText(tab,'Activity history','native tracker history');
       const dockLayout=await tab.invoke(async function(){
