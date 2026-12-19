@@ -9,6 +9,7 @@ import { interpretCompassCommand, type CompassCommandContext } from '@/lib/compa
 import {canAnswerInstantly} from '@/lib/instantCompassRouting';
 import {readAgentStream} from '@/lib/agentStreamBrowser.mjs';
 import {planRequestBody,readPlanPreview} from '@/lib/agentPlanPreview';
+import PersonalTaskApproval from '@/components/PersonalTaskApproval';
 import {parseTransactionEntry,type TransactionIntake} from '@/lib/transactionEntryPreview';
 import type {ExpenseEntry} from '@/lib/monthlyExpenses';
 import type {BalanceAccount,DebtBalanceProposal} from '@/lib/debtBalanceReview';
@@ -100,6 +101,7 @@ type Props = {
   queuedReadOnlyQuestions: QueuedReadOnlyQuestion[];
   onQueueReadOnlyQuestion:(question:string)=>QueuedReadOnlyQuestion;
   onRemoveQueuedReadOnlyQuestion:(id:string)=>void;
+  onApprovePersonalTask?:(title:string,dueDate:string|null)=>void;
   auxiliaryPanel?:ReactNode;
 };
 const financeIdeas = [
@@ -117,7 +119,7 @@ const explainError = (error: unknown) => error instanceof Error ? error.message 
 
 export default function VoiceAssistant({
   context,recordingEntries,recordingAccounts,recordingRegion,recordingCurrency,onRecordEntries,onNavigate,onImportDocuments,settings,onSettingsChange,
-  queuedReadOnlyQuestions,onQueueReadOnlyQuestion,onRemoveQueuedReadOnlyQuestion,auxiliaryPanel
+  queuedReadOnlyQuestions,onQueueReadOnlyQuestion,onRemoveQueuedReadOnlyQuestion,onApprovePersonalTask,auxiliaryPanel
 }: Props) {
   // Only an intent marker travels in the route; all figures remain in the
   // already-unlocked local ledger and are never embedded in the URL.
@@ -1289,6 +1291,8 @@ export default function VoiceAssistant({
               className="grid h-10 w-10 place-items-center rounded-lg border border-border"><X size={18}/></button>
           </div>
           <CompassQuickActions edition={currentAssistantEdition()} onAction={runCompassAction}/>
+          {currentAssistantEdition()==='personal'&&onApprovePersonalTask&&
+            <PersonalTaskApproval draft={query} disabled={busy||listening} onApprove={onApprovePersonalTask}/>}
           {planEnabled&&<div className="px-3 py-2"><button type="button" onClick={()=>void previewCurrentPlan()} disabled={!query.trim()||busy||listening} aria-label="Preview current draft plan" className="min-h-10 w-full rounded-lg border border-border px-3 text-xs font-semibold disabled:opacity-40">Preview current draft plan</button><p className="mt-1 text-[10px] text-muted-foreground">Sends only your draft text to your private Core; no records are read or changed.</p></div>}
           <details className="mc-chat-advanced" aria-label="Additional Compass settings">
             <summary>Advanced settings, connections and history</summary>

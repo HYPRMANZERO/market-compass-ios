@@ -10,7 +10,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 // Load the private AI conversation only when the AI route mounts.
 import BuildTrackerPage from '@/components/BuildTrackerPage';
 import PersonalTaskBoard from '@/components/PersonalTaskBoard';
-import { normalizePersonalTasks, type PersonalTask } from '@/lib/personalTasks';
+import { addPersonalTask, normalizePersonalTasks, type PersonalTask } from '@/lib/personalTasks';
 import { currentAssistantEdition } from '@/lib/assistantEdition';
 import SavedCategoryReview from '@/components/SavedCategoryReview';
 import {applySavedCategoryChanges,allowedSavedCategory} from '@/lib/savedCategoryReview';
@@ -1515,6 +1515,16 @@ function Assistant({ data, setData, onImportDocuments }: {
         }));
         return created.created;
       }}
+      onApprovePersonalTask={currentAssistantEdition()==='personal'?(title,dueDate)=>{
+        const id=crypto.randomUUID();
+        const next=addPersonalTask(data.personalTasks??[],title,dueDate,id);
+        const created=next[next.length-1];
+        setData(old=>{
+          const tasks=normalizePersonalTasks(old.personalTasks);
+          if(tasks.length>=100||tasks.some(task=>task.id===id))return old;
+          return {...old,personalTasks:[...tasks,created]};
+        });
+      }:undefined}
       onRemoveQueuedReadOnlyQuestion={id=>setData(old=>({
         ...old,offlineAgentQuestions:removeOfflineQuestion(old.offlineAgentQuestions??[],id)
       }))} auxiliaryPanel={<div className="space-y-3">
